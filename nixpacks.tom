@@ -1,4 +1,0 @@
-[phases.setup]
-aptPkgs = ["ffmpeg"]
-[start]
-cmd = "python igbot.py"
