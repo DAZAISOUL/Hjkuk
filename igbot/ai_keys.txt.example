@@ -1,0 +1,8 @@
+# انسخ هذا الملف إلى ai_keys.txt وحط مفاتيحك الجديدة (لا ترفعه لـ GitHub).
+# الصيغة: provider | key | model | base_url(اختياري) | tier(strong/fast)
+# Gemini:
+# gemini | YOUR_NEW_GEMINI_KEY | gemini-3-flash-preview | | strong
+# مزود متوافق مع OpenAI:
+# groq | YOUR_NEW_GROQ_KEY | llama-3.3-70b-versatile | https://api.groq.com/openai/v1 | fast
+#
+# على Railway بدل الملف: متغير AI_KEYS (الأسطر مفصولة بـ ;;) أو GEMINI_API_KEY.

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+config.json
+state.json
+ig_settings.json
+ig_cookies.txt
+ai_keys.txt
+igbot.db*
+bot.log
+tmp/
+.env

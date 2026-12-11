@@ -1,0 +1,14 @@
+{
+  "sessionid": "حط_السيشن_ايدي_هنا",
+  "follow_username": "V6IL9V",
+  "brand": "@V6IL9V",
+  "mode": "both",
+  "points": {
+    "enabled": true
+  },
+  "groups": {
+    "enabled": true,
+    "vote_quorum": 2,
+    "inactivity_autokick": false
+  }
+}
