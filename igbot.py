@@ -36,7 +36,7 @@ def open_db(path=None):
     return db
 
 
-def build(cl, cfg, db=None, env=None, workers=None, inline=False):
+def build(cl, cfg, db=None, env=None, workers=None, inline=False, heavy_workers=None, media_cl=None):
     """يركّب كل المكونات حول عميل انستا. يرجّع الـ Bot جاهز للتشغيل (استدعِ bot.startup() بعدها)."""
     from ai_router import AIRouter
     from botmemory import Memory
@@ -50,7 +50,10 @@ def build(cl, cfg, db=None, env=None, workers=None, inline=False):
     db_lock = threading.RLock()
     wrapped = cl if isinstance(cl, LockedClient) else LockedClient(cl)
     bot = dm_core.Bot(wrapped, cfg)
-    executor = InlineExecutor() if inline else KeyedExecutor(workers or int(cfg.get("workers") or 4))
+    executor = InlineExecutor() if inline else KeyedExecutor(workers or int(cfg.get("workers") or 8))
+    heavy = InlineExecutor() if inline else KeyedExecutor(heavy_workers or int(cfg.get("heavy_workers") or 6))
+    if media_cl is not None and not isinstance(media_cl, LockedClient):
+        media_cl = LockedClient(media_cl)
 
     pts = dict(cfg.get("points") or {})
     eco = ui = None
@@ -75,7 +78,7 @@ def build(cl, cfg, db=None, env=None, workers=None, inline=False):
         gcfg.setdefault("persona_path", persona_path or "persona.txt")
         groups = GroupService(bot, gcfg, db, db_lock, ai=ai, memory=memory, eco=eco, points_ui=ui)
     bot.attach(eco=eco, ui=ui, groups=groups, ai=ai if ai.available() else None, executor=executor,
-               persona=persona)
+               persona=persona, heavy=heavy, media_cl=media_cl)
     return bot
 
 
@@ -116,7 +119,14 @@ def main():
     if not (cfg["sessionid"] or (cfg.get("username") and cfg.get("password"))):
         sys.exit("❌ ما فيه سيشن ايدي. حطه بملف config.json أو بمتغير IG_SESSIONID.")
     cl = dm_core.make_client(cfg)
-    bot = build(cl, cfg)
+    media = None
+    if cfg.get("media_client", True):
+        try:
+            media = dm_core.make_client(cfg)         # جلسة ثانية لرفع الملفات فقط
+        except (SystemExit, Exception):
+            media = None
+            log.warning("ما انفتح عميل الرفع المستقل — الرفع يمر بنفس العميل (أبطأ)")
+    bot = build(cl, cfg, media_cl=media)
     try:
         bot.startup()
     except SystemExit:
@@ -132,10 +142,11 @@ def main():
     except KeyboardInterrupt:
         log.info("تم الإيقاف")
     finally:
-        try:
-            bot.executor.shutdown()
-        except Exception:
-            pass
+        for ex in {id(bot.executor): bot.executor, id(bot.heavy): bot.heavy}.values():
+            try:
+                ex.shutdown()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

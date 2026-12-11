@@ -380,6 +380,10 @@ class GroupService:
                 log.warning("الرد غير مدعوم بهذي النسخة. حدّث: pip install -U instagrapi")
         return cl.direct_send(text, thread_ids=[tid])
 
+    def _slow(self):
+        """مسار الأعمال البطيئة (ذكاء/ملخصات/رسائل جماعية) منفصل عن مسار الردود السريعة."""
+        return getattr(self.host, "heavy", None) or self.host.executor
+
     def _safe_send(self, text, tid, reply_to=None):
         try:
             return self._send(text, tid, reply_to)
@@ -606,7 +610,7 @@ class GroupService:
                 lo, hi = self.cfg["bulk_send_gap"]
                 self.sleep(random.uniform(lo, hi))
 
-        self.host.executor.submit(f"g:{p['thread_id']}", _job)
+        self._slow().submit(f"g:{p['thread_id']}", _job)
 
     def _start_round(self, p):
         now = self.clock()
@@ -1298,7 +1302,7 @@ class GroupService:
             self.new_counter[tid] += 1
             if self.new_counter[tid] >= self.cfg["digest_every"]:
                 self.new_counter[tid] = 0
-                self.host.executor.submit(f"g:{tid}", self._digest, tid)
+                self._slow().submit(f"g:{tid}", self._digest, tid)
 
         rep_id = str(rep.get("item_id") or "")
         rep_uid = str(rep.get("user_id") or "")
@@ -1386,7 +1390,7 @@ class GroupService:
                 return
             charged = cost > 0
         qauthor = "أنت (البوت)" if rep_is_bot else "@" + self.names.get(rep_uid, f"user{rep_uid[-4:]}")
-        self.host.executor.submit(f"g:{tid}", self._ai_job, tid, item, uid, uname, q, rep_text, qauthor, charged)
+        self._slow().submit(f"g:{tid}", self._ai_job, tid, item, uid, uname, q, rep_text, qauthor, charged)
 
     # ───────────────────────── الواجهة العامة ─────────────────────────
     def startup(self):

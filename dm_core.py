@@ -51,7 +51,10 @@ DEFAULTS = {
     "sessionid": "",              # سيشن ايدي حساب البوت
     "follow_username": "V6IL9V",  # الحساب اللي لازم يتابعونه
     "brand": "@V6IL9V",           # يظهر بآخر معلومات الحساب
-    "poll_seconds": 6,            # كل كم ثانية يفحص الرسائل
+    "poll_seconds": 4,            # فحص الرسائل وقت الهدوء (ثواني)
+    "poll_fast_seconds": 1.5,     # فحص الرسائل وقت النشاط
+    "fast_window_seconds": 90,    # كم ثانية يبقى بوضع السرعة بعد آخر رسالة
+    "pending_every": 2,           # فحص طلبات الرسائل كل كم دورة
     "max_video_mb": 80,           # أكبر حجم فيديو يرسله
     "list_limit": 30,             # عدد الأسماء بقوائم المتابعين
     "story_max": 10,              # أكبر عدد ستوريات بالمرة
@@ -60,7 +63,9 @@ DEFAULTS = {
     "username": "",               # اختياري: دخول بيوزر وباسورد إذا السيشن ما اشتغل
     "password": "",
     "mode": "both",               # dm = تحميل فقط | groups = كروبات فقط | both = الاثنين
-    "workers": 4,                 # عدد المستخدمين اللي يخدمهم البوت بنفس الوقت
+    "workers": 8,                 # المسار السريع: نقاط/ردود/أوامر (مستخدمين بنفس الوقت)
+    "heavy_workers": 6,           # المسار الثقيل: تحميل/ستوريات/بروفايلات/ذكاء اصطناعي (منفصل عن النقاط)
+    "media_client": True,         # عميل ثاني لرفع الملفات حتى ما يوقف الفحص والردود
     "points": {},                 # إعدادات النقاط (انظر economy.ECO_DEFAULTS)
     "groups": {},                 # إعدادات الكروبات (انظر group_service.GROUP_DEFAULTS)
 }
@@ -1103,6 +1108,10 @@ class Bot:
         # ← المكونات الإضافية (igbot.py يركّبها)
         from igcommon import InlineExecutor
         self.executor = InlineExecutor()
+        self.heavy = self.executor          # مسار الأعمال الثقيلة (يتفصل بـ attach)
+        self.media_cl = None                # عميل مخصص لرفع الملفات (اختياري)
+        self.last_activity = 0.0
+        self._top_ts = 0
         self.eco = self.ui = self.groups = self.ai = None
         self.persona = ""
         self.welcomed = set()
@@ -1111,10 +1120,14 @@ class Bot:
         self.groups_enabled = str(cfg.get("mode", "both")).lower() != "dm"
         self._tick_at = 0.0
 
-    def attach(self, eco=None, ui=None, groups=None, ai=None, executor=None, persona=""):
+    def attach(self, eco=None, ui=None, groups=None, ai=None, executor=None, persona="",
+               heavy=None, media_cl=None):
         self.eco, self.ui, self.groups, self.ai = eco, ui, groups, ai
         if executor is not None:
             self.executor = executor
+        self.heavy = heavy if heavy is not None else self.executor
+        if media_cl is not None:
+            self.media_cl = media_cl
         self.persona = persona or ""
 
     @property
@@ -1155,15 +1168,18 @@ class Bot:
 
     # ── إرسال
     def send_text(self, thread_id, text):
-        for part in chunk_text(text, 450):
+        parts = chunk_text(text, 450)
+        for i, part in enumerate(parts):
             try:
                 self.cl.direct_answer(int(thread_id), part)
             except Exception as e:
                 log.warning("فشل إرسال رسالة: %s", e)
-            time.sleep(random.uniform(0.8, 1.6))
+            if i + 1 < len(parts):                  # فاصل بين الأجزاء فقط (مو بعد آخر رسالة)
+                time.sleep(random.uniform(0.3, 0.7))
 
     def send_file(self, thread_id, path, kind):
-        fn = self.cl.direct_send_video if kind == "video" else self.cl.direct_send_photo
+        cl = self.media_cl or self.cl       # الرفع بعميل مستقل: قفله ما يوقف الفحص والردود
+        fn = cl.direct_send_video if kind == "video" else cl.direct_send_photo
         fn(Path(path), thread_ids=[int(thread_id)])
 
     def approve(self, thread_id):
@@ -1292,29 +1308,29 @@ class Bot:
                 else:
                     log.exception("خطأ بالفحص")
                     time.sleep(10)
-            time.sleep(self.cfg["poll_seconds"] + random.uniform(0, 2))
+            time.sleep(self.poll_delay())
+
+    def poll_delay(self):
+        """سريع وقت النشاط (بعد آخر رسالة)، وهادي وقت الخمول."""
+        active = time.time() - self.last_activity < float(self.cfg.get("fast_window_seconds") or 90)
+        base = float(self.cfg.get("poll_fast_seconds") or 1.5) if active else float(self.cfg.get("poll_seconds") or 4)
+        return base + random.uniform(0, min(0.5, base * 0.25))
 
     # ── الفحص
     def poll_once(self):
         self.cycle += 1
         threads = [(t, False) for t in self.fetch_threads(False)]
-        if self.cycle % 2 == 0:
+        if self.cycle % max(1, int(self.cfg.get("pending_every") or 2)) == 0:
             try:
                 threads += [(t, True) for t in self.fetch_threads(True)]
             except Exception as e:
                 if is_login_required(e):
                     raise
                 log.debug("pending inbox: %s", e)
-        if self.groups and self.groups_enabled:
-            for flag in (False, True):
-                batch = [t for t, p in threads if p == flag and t.get("is_group")]
-                if batch:
-                    try:
-                        self.groups.process_threads(batch, is_pending=flag)
-                    except Exception as e:
-                        if is_login_required(e) or is_throttled(e):
-                            raise
-                        log.exception("خطأ بمعالجة الكروبات")
+        top = max((to_int(it.get("timestamp")) for t, _ in threads for it in (t.get("items") or [])), default=0)
+        if top > self._top_ts:
+            self._top_ts = top
+            self.last_activity = time.time()
         cand, newest = [], 0
         for t, is_pending in threads:
             if t.get("is_group"):
@@ -1337,6 +1353,17 @@ class Bot:
             key = "u:" + str((users[0].get("pk") or users[0].get("pk_id") or users[0].get("id")) if len(users) == 1 else t.get("thread_id"))
             self.executor.submit(key, self._safe_handle, t, it, is_pending)
         self.watermark = max(self.watermark, newest)
+        # الكروبات بعد ما انرسلت رسائل الخاص للعمال (معالجة الكروب ما تأخّر ردود الخاص)
+        if self.groups and self.groups_enabled:
+            for flag in (False, True):
+                batch = [t for t, p in threads if p == flag and t.get("is_group")]
+                if batch:
+                    try:
+                        self.groups.process_threads(batch, is_pending=flag)
+                    except Exception as e:
+                        if is_login_required(e) or is_throttled(e):
+                            raise
+                        log.exception("خطأ بمعالجة الكروبات")
         now = time.time()
         for k in [k for k, v in list(self.pending.items()) if v["exp"] < now]:
             self.pending.pop(k, None)
@@ -1367,7 +1394,7 @@ class Bot:
                     raise
                 log.exception("groups tick")
         if self.eco and time.time() >= self._tick_at:
-            self._tick_at = time.time() + 8
+            self._tick_at = time.time() + 3
             self.flush_notices()
 
     def flush_notices(self):
@@ -1552,24 +1579,41 @@ class Bot:
         if typ == "points":
             reply = self.ui.handle(c.uid, c.username, intent["text"], where="dm") if self.ui else None
             return self.send_text(c.thread_id, reply or M["help"])
+        # ما بعد هنا: كل شي ثقيل (تحميل/ستوري/بروفايل/ذكاء) يروح للمسار الثقيل،
+        # فالنقاط والأوامر السريعة (فوق) ما تنتظر خلف تحميل أبداً، حتى لنفس المستخدم.
         if typ == "ai":
-            return self.start_ai(c, intent["prompt"])
+            return self.lane(c, "a", self.start_ai, c, intent["prompt"])
         if typ == "choice":
-            return self.on_choice(c, intent["n"], pend)
+            if not pend:
+                return self.send_text(c.thread_id, M["no_pending"])
+            return self.lane(c, "h", self.on_choice, c, intent["n"], pend)
         if typ in ("ig_media", "ig_share", "tt_video"):
-            return self.start_video(c, intent)
+            return self.lane(c, "h", self.start_video, c, intent)
         if typ in ("ig_story", "story_user"):
-            return self.start_stories(c, intent["username"], intent.get("story_id"))
+            return self.lane(c, "h", self.start_stories, c, intent["username"], intent.get("story_id"))
         if typ == "tt_profile":
-            return self.show_tt_profile(c, intent["username"])
+            return self.lane(c, "h", self.show_tt_profile, c, intent["username"])
         if typ == "ig_profile":
-            return self.show_ig_profile(c, intent["username"])
+            return self.lane(c, "h", self.show_ig_profile, c, intent["username"])
         if typ == "bare_user":
             self.pending[c.uid] = {"kind": "platform", "data": {"username": intent["username"]},
                                    "exp": now + self.ttl}
             return self.send_text(c.thread_id, M["platform_menu"].format(user=intent["username"]))
         if typ == "unsupported":
             return self.send_text(c.thread_id, M["unsupported_highlights"])
+
+    def lane(self, c, tag, fn, *a):
+        """يرسل مهمة ثقيلة للمسار الثقيل (تسلسل لكل مستخدم، وتوازي بين المستخدمين)."""
+        self.heavy.submit(f"{tag}:{c.uid}", self._safe_run, fn, *a)
+
+    def _safe_run(self, fn, *a):
+        try:
+            fn(*a)
+        except Exception as e:
+            if is_login_required(e):
+                log.error("⚠️ الجلسة انتهت أثناء المعالجة")
+            else:
+                log.exception("خطأ بمهمة ثقيلة")
 
     # ── نقاط: دفع/استرجاع
     def welcome(self, c):
@@ -1769,7 +1813,7 @@ class Bot:
                 else:
                     failed.append(i)
                 if i + 1 < len(items):
-                    time.sleep(random.uniform(1.0, 2.0))
+                    time.sleep(random.uniform(0.5, 1.0))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         refunded = 0
