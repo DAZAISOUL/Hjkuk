@@ -33,7 +33,7 @@ ECO_DEFAULTS = {
     "vote_pts": 8, "vote_cap_n": 5, "vote_align_pts": 4,
     "prices": {
         "video_sd": 10, "video_hd": 16, "video_fhd": 24, "photo": 6, "story": 8,
-        "ig_info": 12, "tt_info": 15, "list": 25, "ai_dm": 8, "ai_group": 4, "summary": 25,
+        "ig_info": 12, "tt_info": 15, "list": 25, "ai_dm": 0, "ai_group": 0, "summary": 25,
     },
     "story_cap": 40,                    # أقصى سعر للستوريات بالطلب الواحد (قبل المضاعف)
     "gift_tax": 0.10, "gift_min": 10, "gift_daily_cap": 300, "gift_min_score": 250,
@@ -502,6 +502,8 @@ class Economy:
         base = self.cfg["prices"].get(item)
         if base is None:
             raise EcoError("unknown item " + item)
+        if not base:
+            return 0                                   # سعر صفر = مجاني (ما ينطبق عليه حد أدنى ولا مضاعف)
         if item == "story":
             base = min(base * max(1, qty), self.cfg["story_cap"])
         elif qty > 1:
@@ -516,8 +518,8 @@ class Economy:
     def charge(self, pk, item, ref=None, qty=1):
         """يرجّع (ok, cost, balance_after). نفس ref مرتين = ما ينخصم ثاني (ok=True)."""
         pk = str(pk)
-        if not self.cfg["enabled"] or pk in self.free:
-            return True, 0, self.balance(pk)
+        if not self.cfg["enabled"] or pk in self.free or self.cfg["prices"].get(item) == 0:
+            return True, 0, self.balance(pk)           # مجاني: بدون خصم ولا قيد
         with self.lock, self.db:
             self._maybe_tick()
             self._acct(pk)

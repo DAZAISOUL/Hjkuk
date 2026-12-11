@@ -189,11 +189,11 @@ def main():
     eco.admin_grant("201", 100)
     b0 = eco.balance("201")
     out = say(bot, cl, "201", "ali", "اسأل شنو عاصمة العراق")
-    check("بغداد" in joined(out) and eco.balance("201") == b0 - 8, "ai charged 8")
+    check("بغداد" in joined(out) and eco.balance("201") == b0, "ai is free (no charge)")
     bot.ai = FakeAI([])
     b0 = eco.balance("201")
     out = say(bot, cl, "201", "ali", "اسأل سؤال ثاني")
-    check(eco.balance("201") == b0 and "رجعت لك نقاطك" in joined(out), "ai refund")
+    check(eco.balance("201") == b0 and "ما قدرت أجاوب" in joined(out), "ai failure: no charge, error shown")
 
     # أمر اوليفر + أمر نقاط بالدايركت
     out = say(bot, cl, "201", "ali", "اوليفر متجر")

@@ -165,7 +165,8 @@ class PointsUI:
         r = e.account(pk)["rank"]
         lines = ["🛒 أسعار الخدمات (بالنقاط):"]
         for key, name in ITEM_NAMES:
-            lines.append(f"{name}: {e.price(key, pk)}")
+            cost = e.price(key, pk)
+            lines.append(f"{name}: {cost if cost else 'مجاني 🆓'}")
         lines.append(f"🏷 لقب مميز: {max(1, round(e.cfg['title_first'] * e.m_price))} (للفضة وفوق) — الأمر: لقبي <النص>")
         if r["discount"]:
             lines.append(f"\n{r['emoji']} أسعارك فيها خصم رتبتك {int(r['discount'] * 100)}%")
