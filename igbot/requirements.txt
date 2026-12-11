@@ -1,4 +1,0 @@
-instagrapi>=2.1.2
-yt-dlp
-requests>=2.31.0
-Pillow
