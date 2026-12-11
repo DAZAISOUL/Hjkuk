@@ -35,11 +35,44 @@ _MD_ITALIC = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
 _BOT_PREFIX = re.compile(r"^(أوليفر|اوليفر|Oliver)\s*[:،\-]\s*", re.I)
 
 
+_ANSWER_MARK = re.compile(
+    r"(?im)^[ \t>*#\-]*(?:draft(?:\s*\d+)?|final(?:\s+(?:answer|reply|response|version|output))?|"
+    r"output|response|reply|answer)[ \t*]*[:：][ \t*]*")
+_META_LINE = re.compile(
+    r"(?i)^[ \t>*#\-\d.)]*(?:wait|hmm+|okay|ok[,.]|let me|let's|lets|the user|user (?:said|asked|wants)|"
+    r"i (?:should|need|will|must|can|think)|actually|note:|thinking|constraints?|check(?:ing)?|"
+    r"option\s*\d|oliver (?:should|is|needs)|keep it|make it|too long|shorter|persona|draft|so,|but |now,)")
+_LATIN = re.compile(r"[A-Za-z]")
+_ARABIC = re.compile(r"[\u0600-\u06FF]")
+
+
+def strip_reasoning(text):
+    """يشيل تفكير النموذج المسرّب (Wait… / Draft: …) ويبقي الرد النهائي فقط."""
+    t = str(text or "")
+    marks = list(_ANSWER_MARK.finditer(t))
+    if marks and _LATIN.search(t[:marks[-1].start()]):
+        t = t[marks[-1].end():]
+    lines = t.splitlines()
+    kept = []
+    for ln in lines:
+        lat, ar = len(_LATIN.findall(ln)), len(_ARABIC.findall(ln))
+        if lat >= 6 and lat > ar and _META_LINE.match(ln):
+            continue
+        kept.append(ln)
+    return "\n".join(kept).strip()
+
+
+def trim_cut_sentence(text):
+    """إذا انقطع الرد بنص التوكنز: يقصّه عند آخر نهاية جملة بدل ما يطلع نص مبتور."""
+    cut = max(text.rfind(c) for c in ".!?؟!…\n")
+    return text[:cut + 1].strip() if cut >= len(text) * 0.4 else text
+
+
 def clean_reply(text):
-    """يشيل ماركداون/نجوم وبادئة اسم البوت."""
+    """يشيل ماركداون/نجوم وبادئة اسم البوت وتفكير النموذج المسرّب."""
     if not text:
         return ""
-    t = str(text).strip()
+    t = strip_reasoning(str(text)).strip()
     t = _CODE_FENCE.sub(lambda m: m.group(0).strip("`"), t)
     t = _MD_BOLD.sub(r"\1", t)
     t = _MD_UNDER.sub(r"\1", t)
@@ -70,6 +103,16 @@ def scrub(text, extra=()):
     for rx in _SECRET_PATTERNS[2:]:
         s = rx.sub("***", s)
     return s
+
+
+def _thinking_config(model):
+    """أقل تفكير ممكن حسب جيل النموذج (null = ما نرسل شي)."""
+    m = (model or "").lower()
+    if m.startswith("gemini-3"):
+        return {"thinkingLevel": "minimal"}
+    if "2.5-flash" in m or "2.5-flash-lite" in m:
+        return {"thinkingBudget": 0}
+    return None
 
 
 class _Provider:
@@ -122,6 +165,7 @@ class AIRouter:
         self.http = http
         self._cool = {}
         self._fails = {}
+        self._no_think = set()     # مزوّدين رفضوا إعداد التفكير → نبعث لهم بدونه
         self._last_error = ""
         self.providers = []
         env = dict(env if env is not None else {})
@@ -190,20 +234,29 @@ class AIRouter:
             role = "model" if m.get("role") in ("assistant", "model") else "user"
             contents.append({"role": role, "parts": [{"text": str(m.get("content", ""))}]})
         contents.append({"role": "user", "parts": [{"text": prompt}]})
-        body = {"contents": contents,
-                "generationConfig": {"maxOutputTokens": max_tokens, "temperature": temperature}}
+        gen = {"maxOutputTokens": max_tokens + 256, "temperature": temperature}   # +256 احتياط لو النموذج فكّر
+        think = None if id(p) in self._no_think else _thinking_config(p.model)
+        if think:
+            gen["thinkingConfig"] = think        # بدون تفكير طويل: أسرع بكثير وما ياكل توكنز الرد
+        body = {"contents": contents, "generationConfig": gen}
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
-        r = self.http.post(GEMINI_URL.format(model=p.model),
-                           headers={"x-goog-api-key": p.key, "Content-Type": "application/json"},
-                           json=body, timeout=timeout)
+        hdr = {"x-goog-api-key": p.key, "Content-Type": "application/json"}
+        r = self.http.post(GEMINI_URL.format(model=p.model), headers=hdr, json=body, timeout=timeout)
+        if think and getattr(r, "status_code", 200) == 400:   # النموذج ما يدعم هالإعداد → نعيد بدونه ونتذكر
+            self._no_think.add(id(p))
+            gen.pop("thinkingConfig", None)
+            r = self.http.post(GEMINI_URL.format(model=p.model), headers=hdr, json=body, timeout=timeout)
         return r, self._gemini_text
 
     @staticmethod
     def _gemini_text(data):
         cand = (data.get("candidates") or [{}])[0]
         parts = (cand.get("content") or {}).get("parts") or []
-        return "".join(x.get("text", "") for x in parts).strip()
+        text = "".join(x.get("text", "") for x in parts if not x.get("thought")).strip()
+        if cand.get("finishReason") == "MAX_TOKENS" and text:
+            text = trim_cut_sentence(text)
+        return text
 
     def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout):
         msgs = ([{"role": "system", "content": system}] if system else [])

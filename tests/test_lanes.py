@@ -127,6 +127,11 @@ def say(bot, cl, text, uid="201", uname="ali"):
     bot.poll_once()
 
 
+def settle(bot, t=10):
+    """السريع يسلّم للثقيل: ننتظر السريع، بعدين الثقيل، بعدين السريع مرة ثانية."""
+    return bot.executor.wait_idle(t) and bot.heavy.wait_idle(t) and bot.executor.wait_idle(t)
+
+
 def texts(cl):
     return [t for _, t in list(cl.dm)]
 
@@ -138,7 +143,7 @@ bot, cl = make(media=media)
 check(bot.heavy is not bot.executor, "المسار الثقيل منفصل عن السريع")
 
 say(bot, cl, "https://www.instagram.com/reel/CxYz12AbCde/")
-bot.heavy.wait_idle(5)
+settle(bot, 5)
 check(any("الجودة" in t for t in texts(cl)), "قائمة الجودة وصلت")
 say(bot, cl, "2")
 check(DL_STARTED.wait(5), "التحميل بدأ")
@@ -154,16 +159,16 @@ check(time.time() - t0 < 2.0, "ردّ النقاط سريع (%.2fs)" % (time.tim
 check(not GATE.is_set() and bot.heavy.busy("h:201"), "التحميل لسا ما خلص وقت ردّ النقاط")
 
 GATE.set()
-check(bot.heavy.wait_idle(10), "التحميل خلص بعد الفتح")
+check(settle(bot, 10), "التحميل خلص بعد الفتح")
 check(len(media.videos) == 1 and len(cl.videos) == 0, "الرفع مرّ بعميل الرفع المستقل (%s/%s)" % (len(media.videos), len(cl.videos)))
 
 # ───────────── 2) بدون عميل رفع: يرجع للعميل الأساسي
 print("▶ بدون عميل رفع مستقل")
 bot2, cl2 = make(media=None)
 say(bot2, cl2, "https://www.instagram.com/reel/CxYz12AbCde/")
-bot2.heavy.wait_idle(5)
+settle(bot2, 5)
 say(bot2, cl2, "2")
-bot2.heavy.wait_idle(10)
+settle(bot2, 10)
 check(len(cl2.videos) == 1, "الرفع بالعميل الأساسي لما ما فيه عميل مستقل")
 
 # ───────────── 3) فحص تكيّفي
