@@ -35,6 +35,8 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
+from igcommon import Dedup, VarDict  # noqa: E402
+
 TMP_DIR = DATA / "tmp"
 LOG_PATH = DATA / "bot.log"
 DB_PATH = DATA / "igbot.db"
@@ -51,10 +53,12 @@ DEFAULTS = {
     "sessionid": "",              # سيشن ايدي حساب البوت
     "follow_username": "V6IL9V",  # الحساب اللي لازم يتابعونه
     "brand": "@V6IL9V",           # يظهر بآخر معلومات الحساب
-    "poll_seconds": 4,            # فحص الرسائل وقت الهدوء (ثواني)
-    "poll_fast_seconds": 1.5,     # فحص الرسائل وقت النشاط
-    "fast_window_seconds": 90,    # كم ثانية يبقى بوضع السرعة بعد آخر رسالة
-    "pending_every": 2,           # فحص طلبات الرسائل كل كم دورة
+    "poll_seconds": 3,            # فحص الرسائل وقت الهدوء (ثواني)
+    "poll_fast_seconds": 0.7,     # فحص الرسائل وقت النشاط (أسرع شي معقول لانستا)
+    "fast_window_seconds": 120,   # كم ثانية يبقى بوضع السرعة بعد آخر رسالة
+    "pending_every": 3,           # فحص طلبات الرسائل كل كم دورة
+    "anti_dup": True,             # تنويع النصوص المكررة حتى ما تنعتبر سبام
+    "ai_tier": "fast",            # fast = أسرع موديل لردود الذكاء (strong = أقوى وأبطأ)
     "max_video_mb": 80,           # أكبر حجم فيديو يرسله
     "list_limit": 30,             # عدد الأسماء بقوائم المتابعين
     "story_max": 10,              # أكبر عدد ستوريات بالمرة
@@ -66,6 +70,8 @@ DEFAULTS = {
     "workers": 8,                 # المسار السريع: نقاط/ردود/أوامر (مستخدمين بنفس الوقت)
     "heavy_workers": 6,           # المسار الثقيل: تحميل/ستوريات/بروفايلات/ذكاء اصطناعي (منفصل عن النقاط)
     "media_client": True,         # عميل ثاني لرفع الملفات حتى ما يوقف الفحص والردود
+    "cards": True,                # بطاقات صور (بروفايل/قوائم) بالإضافة للنص
+    "follow_scan_max": 20000,     # أقصى عدد متابعين/متابَعين يقرأهم البوت
     "points": {},                 # إعدادات النقاط (انظر economy.ECO_DEFAULTS)
     "groups": {},                 # إعدادات الكروبات (انظر group_service.GROUP_DEFAULTS)
 }
@@ -264,7 +270,7 @@ def visibility_text(v):
 
 
 # ───────────────────────── الرسائل ─────────────────────────
-M = {
+M = VarDict({
     "help": ("👋 هلا بيك! أنا بوت تحميل ومعلومات ونقاط\n\n"
              "🎬 ارسل رابط ريلز أو شير ريلز أو فيديو تيك توك ← أحمله لك وتختار الجودة\n"
              "📸 ستوري + يوزر ← مثال: ستوري v6il9v\n"
@@ -276,23 +282,23 @@ M = {
     "follow": ("⚠️ لازم تتابع الحسابات التالية أول عشان تستخدم البوت:\n"
                "{links}\n"
                "بعد ما تتابع ارسل كلمة: تم"),
-    "gate_error": "⚠️ ما قدرت أتأكد من المتابعة هسه، جرب بعد دقيقة.",
-    "rate": "⏳ هدّي شوي، طلبات كثيرة. جرب بعد دقيقتين.",
-    "working": "⏳ لحظة...",
-    "downloading": "⬇️ جاري التحميل والإرسال...",
+    "gate_error": ["⚠️ ما قدرت أتأكد من المتابعة هسه، جرب بعد دقيقة.", "⚠️ فحص المتابعة ما اشتغل هسه، جرب بعد دقيقة.", "⚠️ تعذّر التأكد من المتابعة مؤقتاً، حاول بعد دقيقة."],
+    "rate": ["⏳ هدّي شوي، طلبات كثيرة. جرب بعد دقيقتين.", "⏳ كثّرت علي الطلبات، استنى دقيقتين وجرب.", "⏳ شوي شوي، ارجع بعد دقيقتين."],
+    "working": ["⏳ لحظة...", "⏳ ثواني وأرجعلك...", "⌛ دقيقة وأخلّصها...", "🔄 دا أشتغل عليها...", "⏳ شوي وتجيك..."],
+    "downloading": ["⬇️ جاري التحميل والإرسال...", "⬇️ دا أنزّله وأرسله لك...", "📥 يتحمّل هسه، ثواني...", "⬇️ التحميل شغّال، لحظة..."],
     "one_quality": "🎬 {title}\n(متوفرة جودة وحدة فقط)",
-    "no_pending": "ما عندي طلب مفتوح. ارسل رابط أو يوزر أول 🙂",
-    "bad_choice": "رقم غير صحيح، ارسل واحد من الأرقام اللي بالقائمة.",
+    "no_pending": ["ما عندي طلب مفتوح. ارسل رابط أو يوزر أول 🙂", "ما في طلب مفتوح عندي، ارسل رابط أو يوزر أول.", "ماكو طلب مفتوح، ابعث رابط أو يوزر وأبدأ."],
+    "bad_choice": ["رقم غير صحيح، ارسل واحد من الأرقام اللي بالقائمة.", "هذا الرقم مو بالقائمة، اختار واحد من اللي فوق.", "اختيار غلط، ارسل رقم من القائمة."],
     "too_big": "⚠️ الفيديو كبير جداً، اختار جودة أقل أو جرب فيديو ثاني.",
     "upload_fail": "⚠️ حملت الملف بس ما قدرت أرسله بالدايركت.",
     "upload_fail_link": "⚠️ ما قدرت أرسل الملف مباشرة، هذا رابط التحميل (ينتهي بعد فترة):\n{url}",
     "done_n": "✅ تم إرسال {n} من {total}",
     "err_notfound": "❌ ما لقيت المحتوى — الرابط غلط أو انحذف أو الحساب مو ظاهر.",
     "err_private": "🔒 المحتوى من حساب خاص أو ما أقدر أوصله.",
-    "err_busy": "⏳ انستا/تيك توك محدد الطلبات مؤقتاً، جرب بعد شوي.",
+    "err_busy": ["⏳ انستا/تيك توك محدد الطلبات مؤقتاً، جرب بعد شوي.", "⏳ المنصة حاظرة الطلبات شوي، جرب بعد دقايق.", "⏳ في حد طلبات مؤقت من المنصة، ارجع بعد شوي."],
     "err_login": "⚠️ جلسة البوت انتهت، صاحب البوت لازم يحدّث السيشن.",
     "err_nolib": "⚠️ خاصية التحميل غير مفعّلة (yt-dlp مو مثبت).",
-    "err_generic": "❌ صار خطأ وما قدرت أكمل. تأكد من الرابط وجرب مرة ثانية.",
+    "err_generic": ["❌ صار خطأ وما قدرت أكمل. تأكد من الرابط وجرب مرة ثانية.", "❌ ما كملت العملية، تأكد من الرابط وحاول مرة ثانية.", "❌ صار شي غلط، شيّك على الرابط وجرب ثانية."],
     "tt_blocked": "⚠️ تيك توك حاظر الطلب مؤقتاً (كابتشا/حد طلبات). جرب بعد شوي.",
     "unsupported_highlights": "ℹ️ الهايلايت غير مدعوم حالياً، ارسل يوزر الحساب لتحميل ستوريات اليوم.",
     "no_stories": "ما عند @{user} ستوريات حالياً.",
@@ -311,8 +317,8 @@ M = {
     "welcome_pts": "🎁 هلا فيك! هديتك الترحيبية {n} نقطة.\nاكتب «نقاطي» تشوف رصيدك، و«متجر» تشوف الأسعار، و«يومي» راتبك اليومي.",
     "receipt": "💰 خُصم {cost} نقطة — رصيدك {bal}",
     "ai_off": "🤖 خاصية الذكاء الاصطناعي مو مفعّلة حالياً.",
-    "ai_fail": "🤖 ما قدرت أجاوب هسه، جرب بعد شوي.",
-}
+    "ai_fail": ["🤖 ما قدرت أجاوب هسه، جرب بعد شوي.", "🤖 تعبت شوي وما طلع لي جواب، جرب مرة ثانية.", "🤖 الجواب ما وصل هسه، جرب بعد لحظات."],
+})
 
 
 # ───────────────────────── أخطاء ─────────────────────────
@@ -1097,6 +1103,9 @@ class Bot:
         self.max_bytes = int(cfg["max_video_mb"]) * 1024 * 1024
         self.ttl = int(cfg["pending_ttl_min"]) * 60
         self.follow_cache = {}
+        self._flcache = {}
+        self._fo_cache = {}
+        self._owner_info = (0.0, {})
         self.pending = {}
         self.rate = {}
         self.seen = OrderedDict()
@@ -1107,6 +1116,7 @@ class Bot:
         self.names_exp = 0
         # ← المكونات الإضافية (igbot.py يركّبها)
         from igcommon import InlineExecutor
+        self.dedup = Dedup(enabled=bool(cfg.get("anti_dup", True)))
         self.executor = InlineExecutor()
         self.heavy = self.executor          # مسار الأعمال الثقيلة (يتفصل بـ attach)
         self.media_cl = None                # عميل مخصص لرفع الملفات (اختياري)
@@ -1170,6 +1180,7 @@ class Bot:
     def send_text(self, thread_id, text):
         parts = chunk_text(text, 450)
         for i, part in enumerate(parts):
+            part = self.dedup.vary(thread_id, part)
             try:
                 self.cl.direct_answer(int(thread_id), part)
             except Exception as e:
@@ -1181,6 +1192,22 @@ class Bot:
         cl = self.media_cl or self.cl       # الرفع بعميل مستقل: قفله ما يوقف الفحص والردود
         fn = cl.direct_send_video if kind == "video" else cl.direct_send_photo
         fn(Path(path), thread_ids=[int(thread_id)])
+
+    def copy_media(self, thread_id, url, kind, max_mb=45):
+        """ينزّل مرفق (رابط CDN) ويرفعه لمحادثة ثانية. يرجع True إذا انرفع."""
+        TMP_DIR.mkdir(parents=True, exist_ok=True)
+        path = TMP_DIR / f"fwd_{int(time.time() * 1000)}_{random.randint(0, 9999)}.{'mp4' if kind == 'video' else 'jpg'}"
+        try:
+            download_file(url, path, int(max_mb) * 1024 * 1024)
+            self.send_file(thread_id, path, kind)
+            return True
+        except TooBig:
+            return False
+        finally:
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
     def approve(self, thread_id):
         """قبول طلب الرسالة (الإنبوكس المعلّق) عشان الردود توصل."""
@@ -1528,6 +1555,85 @@ class Bot:
         self.follow_cache[uid] = (res, now + (600 if all(res) else 20))
         return res
 
+    def follows_owner(self, uid, uname):
+        """هل هذا الحساب يتابع حساب المالك (الشخصي)؟ بكاش 10 دقايق."""
+        now = time.time()
+        hit = self._fo_cache.get(uid)
+        if hit and hit[1] > now:
+            return hit[0]
+        if uid == self.target_pk:
+            res = True
+        else:
+            js = self.api(f"friendships/{self.target_pk}/followers/",
+                          {"query": uname or "", "search_surface": "follow_list_page",
+                           "enable_groups": "true", "rank_token": self.rank_token})
+            res = any(str(x.get("pk") or x.get("pk_id") or x.get("id")) == uid for x in js.get("users") or [])
+        self._fo_cache[uid] = (res, now + (600 if res else 60))
+        return res
+
+    def follow_list(self, kind):
+        """متابعين/متابَعين حساب المالك كاملين قدر الإمكان (صفحات)، بكاش 10 دقايق."""
+        hit = self._flcache.get(kind)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        cap = int(self.cfg.get("follow_scan_max") or 20000)
+        users, seen, max_id = [], set(), ""
+        for _ in range(cap // 50 + 2):
+            params = {"count": "200", "search_surface": "follow_list_page", "query": "",
+                      "enable_groups": "true", "rank_token": self.rank_token}
+            if kind == "following":
+                params["includes_hashtags"] = "false"
+            if max_id:
+                params["max_id"] = max_id
+            js = self.api(f"friendships/{self.target_pk}/{kind}/", params) or {}
+            for u in js.get("users") or []:
+                pk = str(u.get("pk") or u.get("pk_id") or u.get("id") or "")
+                if pk and pk not in seen:
+                    seen.add(pk)
+                    users.append({"pk": pk, "username": u.get("username"), "full_name": u.get("full_name") or "",
+                                  "profile_pic_url": u.get("profile_pic_url") or "", "is_private": u.get("is_private")})
+            max_id = js.get("next_max_id") or ""
+            if not max_id or len(users) >= cap:
+                break
+            time.sleep(0.3)
+        self._flcache[kind] = (time.time(), users)
+        return users
+
+    def owner_info(self):
+        """بيانات حساب المالك (متابعين/يتابع/منشورات) بكاش 10 دقايق."""
+        ts, data = self._owner_info
+        if data and time.time() - ts < 600:
+            return data
+        user, _ = self.ig_user(self.target_name)
+        self._owner_info = (time.time(), user or {})
+        return user or {}
+
+    def send_image(self, thread_id, data):
+        """يرسل صورة JPEG (bytes) لمحادثة."""
+        TMP_DIR.mkdir(parents=True, exist_ok=True)
+        path = TMP_DIR / f"card_{int(time.time() * 1000)}_{random.randint(0, 9999)}.jpg"
+        try:
+            path.write_bytes(data)
+            self.send_file(thread_id, path, "photo")
+        finally:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def send_card(self, thread_id, build):
+        """يبني بطاقة (build() ترجع bytes) ويرسلها. يرجع True إذا انرسلت؛ أي فشل = False (والنص يكمل)."""
+        if not self.cfg.get("cards", True):
+            return False
+        try:
+            self.send_image(thread_id, build())
+            return True
+        except Exception as e:
+            if is_login_required(e):
+                raise
+            log.warning("البطاقة فشلت، نكمل بالنص: %s", e)
+            return False
+
     def follow_message(self, status):
         self.refresh_names()
         links = []
@@ -1692,7 +1798,7 @@ class Bot:
             return
         ans = None
         try:
-            ans = self.ai.ask(prompt, system=self.persona or None, tier=None, max_tokens=500)
+            ans = self.ai.ask(prompt, system=self.persona or None, tier=self.cfg.get("ai_tier", "fast"), max_tokens=500)
         except Exception:
             log.exception("ai ask")
         if not ans:
@@ -1991,6 +2097,11 @@ class Bot:
             return self.send_text(c.thread_id, explain_error(e))
         if not user:
             return self.send_text(c.thread_id, self.ig_status_text(username))
+        def build():
+            import cards
+            pic = ((user.get("hd_profile_pic_url_info") or {}).get("url") or user.get("profile_pic_url") or "")
+            return cards.profile_card(user, self.brand, cards.fetch_images([pic]).get(pic))
+        self.send_card(c.thread_id, build)               # صورة البطاقة + النص التفصيلي (مو بدل بعض)
         self.send_text(c.thread_id, ig_render(user, self.brand))
         if self.eco:
             ok, cost, _ = self.eco.charge(c.uid, "ig_info", ref=self._ref("ig", c))

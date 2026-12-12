@@ -193,7 +193,7 @@ def main():
     bot.ai = FakeAI([])
     b0 = eco.balance("201")
     out = say(bot, cl, "201", "ali", "اسأل سؤال ثاني")
-    check(eco.balance("201") == b0 and "ما قدرت أجاوب" in joined(out), "ai failure: no charge, error shown")
+    check(eco.balance("201") == b0 and any(v in joined(out) for v in dm_core.M.variants("ai_fail")), "ai failure: no charge, error shown")
 
     # أمر اوليفر + أمر نقاط بالدايركت
     out = say(bot, cl, "201", "ali", "اوليفر متجر")

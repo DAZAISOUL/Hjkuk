@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """أدوات مشتركة: قفل حول عميل انستا، ومنفّذ مهام يحافظ على ترتيب رسائل كل مستخدم."""
 
+import hashlib
 import logging
+import random
 import threading
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
@@ -35,6 +38,62 @@ class LockedClient:
 
     def __setattr__(self, name, value):
         setattr(self._cl, name, value)
+
+
+class VarDict(dict):
+    """قاموس رسائل: إذا القيمة قائمة/tuple يرجع واحدة عشوائية كل مرة (تنويع الردود الجاهزة)."""
+
+    def __getitem__(self, key):
+        v = super().__getitem__(key)
+        return random.choice(v) if isinstance(v, (list, tuple)) else v
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def variants(self, key):
+        v = super().__getitem__(key)
+        return list(v) if isinstance(v, (list, tuple)) else [v]
+
+
+class Dedup:
+    """يمنع تكرار نفس النص حرفياً (انستا يعتبره سبام): أول مرة يرسل كما هو، والتكرار ياخذ ذيل مختلف.
+    يراقب نفس المحادثة (15 دقيقة) وكل المحادثات (نفس النص أكثر من مرتين خلال دقيقتين)."""
+
+    TAILS = (" 👌", " ✅", " ✨", " 🔹", " ⚡", " 💬", " 🔸", " 🙂", " 👍", " 🫡")
+
+    def __init__(self, thread_window=900, global_window=120, global_limit=2, clock=time.time, enabled=True):
+        self.thread_window, self.global_window, self.global_limit = thread_window, global_window, global_limit
+        self.clock, self.enabled = clock, enabled
+        self._t, self._g = {}, {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(text):
+        return hashlib.md5(" ".join(str(text).split()).encode("utf-8")).hexdigest()[:16]
+
+    def vary(self, thread_id, text):
+        if not self.enabled or not text:
+            return text
+        k, tid, now = self._key(text), str(thread_id), self.clock()
+        with self._lock:
+            tq = self._t.setdefault((tid, k), deque())
+            gq = self._g.setdefault(k, deque())
+            while tq and now - tq[0] > self.thread_window:
+                tq.popleft()
+            while gq and now - gq[0] > self.global_window:
+                gq.popleft()
+            n = max(len(tq), len(gq) - self.global_limit + 1 if len(gq) >= self.global_limit else 0)
+            tq.append(now)
+            gq.append(now)
+            if len(self._t) > 2000:
+                for key in [x for x, q in self._t.items() if not q or now - q[-1] > self.thread_window][:1000]:
+                    self._t.pop(key, None)
+                for key in [x for x, q in self._g.items() if not q or now - q[-1] > self.global_window][:1000]:
+                    self._g.pop(key, None)
+        return text if n <= 0 else text + self.TAILS[(n - 1) % len(self.TAILS)]
 
 
 class InlineExecutor:

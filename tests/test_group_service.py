@@ -588,6 +588,87 @@ class AITests(Base):
         ok("g:G1" in self.host.executor.keys)
 
 
+class DestinationTests(Base):
+    """قروبات الوجهات: الرسائل / ميديا / السجل بالاسم، ويشترط المالك فيها."""
+
+    OWNER = {"pk": "900", "username": "boss"}
+
+    def setUp(self):
+        self.T = [1_700_000_000.0]
+
+    def dests(self, with_owner=True):
+        users = [self.OWNER] if with_owner else [{"pk": "777", "username": "rando"}]
+        return [self.thread(tid="LOG9", users=users, thread_title="🗂 السجل"),
+                self.thread(tid="MSG9", users=users, thread_title="الرسائل"),
+                self.thread(tid="MED9", users=users, thread_title="ميديا")]
+
+    def feed(self, items=(), with_owner=True):
+        self.svc._dest_cache = (0.0, {})
+        self.svc.process_threads(self.dests(with_owner) + [self.thread(items)])
+
+    def test_resolve_by_title_requires_owner(self):
+        self.make()
+        self.feed()
+        ok(self.svc._dests() == {"log": "LOG9", "messages": "MSG9", "media": "MED9"}, self.svc._dests())
+        self.make()
+        self.feed(with_owner=False)
+        ok(self.svc._dests() == {}, "بدون المالك ما نعتمد القروب")
+
+    def test_deleted_message_reported_after_two_passes(self):
+        self.make()
+        keep = self.item("k1", "202", "رسالة باقية", off=-5)
+        gone = self.item("d1", "201", "هاي راح تنحذف", off=-3)
+        newest = self.item("n1", "202", "الأحدث", off=-1)
+        self.feed([newest, gone, keep])
+        self.feed([newest, keep])
+        ok(not any("محذوفة" in t for t in self.cl.texts("MSG9")), "تمريرة وحدة ما تكفي")
+        self.feed([newest, keep])
+        got = [t for t in self.cl.texts("MSG9") if "محذوفة" in t]
+        ok(len(got) == 1 and "@ana" in got[0] and "هاي راح تنحذف" in got[0] and "الكروب: g" in got[0], got)
+        self.feed([newest, keep])
+        ok(len([t for t in self.cl.texts("MSG9") if "محذوفة" in t]) == 1, "ما يتكرر")
+        ok(not any("محذوفة" in t for t in self.cl.texts("G1")), "ما ينرسل بالقروب الأساسي")
+
+    def test_old_items_sliding_out_not_deleted(self):
+        self.make()
+        a, b, c = (self.item(f"i{n}", "201", f"m{n}", off=-10 + n) for n in range(3))
+        self.feed([c, b, a])
+        d = self.item("i9", "201", "جديدة", off=1)
+        self.feed([d, c, b])                      # a طلعت من النافذة (أقدم من الأقدم) مو محذوفة
+        self.feed([d, c, b])
+        ok(not any("محذوفة" in t for t in self.cl.texts("MSG9")), self.cl.texts("MSG9"))
+
+    def test_media_forwarded_to_media_group_only(self):
+        self.make()
+        media = {"item_id": "m7", "user_id": "201", "item_type": "media", "timestamp": int(self.T[0] * 1e6),
+                 "media": {"media_type": 2, "video_versions": [{"url": "http://cdn/v.mp4"}]}}
+        copied = []
+        self.host.copy_media = lambda dest, url, kind, mb: copied.append((dest, url, kind, mb)) or True
+        self.feed([media])
+        ok(copied == [("MED9", "http://cdn/v.mp4", "video", 45)], copied)
+        ok(any(s["tid"] == "MED9" and "@ana" in s["text"] for s in self.cl.sent))
+        ok(not any(s["tid"] == "G1" for s in self.cl.sent))
+
+    def test_audit_to_log_group(self):
+        self.make()
+        self.feed()
+        al = {"item_id": "a1", "user_id": "201", "item_type": "action_log", "timestamp": int(self.T[0] * 1e6),
+              "action_log": {"description": "ana removed bob from the group"}}
+        mine = dict(al, item_id="a2", user_id="100")
+        self.feed([al, mine])
+        got = self.cl.texts("LOG9")
+        ok(len(got) == 1 and "ana removed bob" in got[0] and "g" in got[0], got)
+
+    def test_destination_threads_not_observed(self):
+        self.make()
+        self.feed()
+        n = len(self.cl.sent)
+        media = {"item_id": "m8", "user_id": "900", "item_type": "media", "timestamp": int(self.T[0] * 1e6),
+                 "media": {"media_type": 1, "image_versions2": {"candidates": [{"url": "http://cdn/x.jpg"}]}}}
+        self.svc.process_threads([self.thread(tid="MED9", users=[self.OWNER], thread_title="ميديا", items=[media])])
+        ok(len(self.cl.sent) == n, "مرفق المالك داخل ميديا ما ينسخ نفسه")
+
+
 class RestartAndObserveTests(Base):
     def test_no_replay_after_restart(self):
         ai = FakeAI(["مرة وحدة", "ثانية"])
@@ -618,11 +699,13 @@ class RestartAndObserveTests(Base):
             self.svc.process_threads([self.thread([self.item("s9", "201", "حالة الطلبات")])])
 
     def test_edit_and_media_observation(self):
-        self.make(cfg={"log_thread_id": "LOG1", "media_thread_id": "MED1"})
+        self.make(cfg={"messages_thread_id": "MSG1", "media_thread_id": "MED1"})
         self.svc.process_threads([self.thread([self.item("e1", "201", "نص قديم للرسالة")])])
         self.svc.process_threads([self.thread([self.item("e1", "201", "نص جديد معدّل")])])
-        ok(any(s["tid"] == "LOG1" and "رصد تعديل" in s["text"] and "نص جديد" in s["text"] for s in self.cl.sent))
-        media = {"item_id": "m1", "user_id": "201", "item_type": "media", "timestamp": int(self.T[0] * 1e6)}
+        ok(any(s["tid"] == "MSG1" and "تعديل رسالة" in s["text"] and "نص جديد" in s["text"] for s in self.cl.sent))
+        ok(not any(s["tid"] == "G1" and "تعديل" in s["text"] for s in self.cl.sent), "ما ينرسل بالقروب الأساسي")
+        media = {"item_id": "m1", "user_id": "201", "item_type": "media", "timestamp": int(self.T[0] * 1e6),
+                 "media": {"media_type": 1, "image_versions2": {"candidates": [{"url": "http://cdn/p.jpg"}]}}}
         self.svc.process_threads([self.thread([media])])
         self.svc.process_threads([self.thread([media])])
         ok(sum(s["tid"] == "MED1" for s in self.cl.sent) == 1)

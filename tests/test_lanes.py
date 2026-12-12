@@ -175,11 +175,11 @@ check(len(cl2.videos) == 1, "الرفع بالعميل الأساسي لما م�
 print("▶ سرعة الفحص")
 bot.last_activity = time.time()
 active = [bot.poll_delay() for _ in range(50)]
-check(all(1.5 <= d <= 2.0 for d in active), "وقت النشاط 1.5–2.0s: %.2f..%.2f" % (min(active), max(active)))
+check(all(0.7 <= d <= 0.9 for d in active), "وقت النشاط 0.7–0.9s: %.2f..%.2f" % (min(active), max(active)))
 bot.last_activity = time.time() - 3600
 idle = [bot.poll_delay() for _ in range(50)]
-check(all(4.0 <= d <= 5.0 for d in idle), "وقت الخمول 4–5s: %.2f..%.2f" % (min(idle), max(idle)))
-check(max(idle) < 6, "أسرع من القديم (6 + 0..2)")
+check(all(3.0 <= d <= 3.8 for d in idle), "وقت الخمول 3–3.8s: %.2f..%.2f" % (min(idle), max(idle)))
+check(max(idle) < 4 and max(active) < 1, "أسرع بكثير من القديم (6 + 0..2)")
 
 bot.last_activity = 0
 before = bot.last_activity

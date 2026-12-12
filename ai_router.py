@@ -228,25 +228,26 @@ class AIRouter:
         return ([p for p in ready if p.tier == want] + [p for p in ready if p.tier != want] + cooling)
 
     # ── الاستدعاءات
-    def _gemini(self, p, prompt, system, history, max_tokens, temperature, timeout):
+    def _gemini(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None):
+        model = model or p.model
         contents = []
         for m in history or []:
             role = "model" if m.get("role") in ("assistant", "model") else "user"
             contents.append({"role": role, "parts": [{"text": str(m.get("content", ""))}]})
         contents.append({"role": "user", "parts": [{"text": prompt}]})
         gen = {"maxOutputTokens": max_tokens + 256, "temperature": temperature}   # +256 احتياط لو النموذج فكّر
-        think = None if id(p) in self._no_think else _thinking_config(p.model)
+        think = None if (id(p), model) in self._no_think else _thinking_config(model)
         if think:
             gen["thinkingConfig"] = think        # بدون تفكير طويل: أسرع بكثير وما ياكل توكنز الرد
         body = {"contents": contents, "generationConfig": gen}
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         hdr = {"x-goog-api-key": p.key, "Content-Type": "application/json"}
-        r = self.http.post(GEMINI_URL.format(model=p.model), headers=hdr, json=body, timeout=timeout)
+        r = self.http.post(GEMINI_URL.format(model=model), headers=hdr, json=body, timeout=timeout)
         if think and getattr(r, "status_code", 200) == 400:   # النموذج ما يدعم هالإعداد → نعيد بدونه ونتذكر
-            self._no_think.add(id(p))
+            self._no_think.add((id(p), model))
             gen.pop("thinkingConfig", None)
-            r = self.http.post(GEMINI_URL.format(model=p.model), headers=hdr, json=body, timeout=timeout)
+            r = self.http.post(GEMINI_URL.format(model=model), headers=hdr, json=body, timeout=timeout)
         return r, self._gemini_text
 
     @staticmethod
@@ -258,13 +259,13 @@ class AIRouter:
             text = trim_cut_sentence(text)
         return text
 
-    def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout):
+    def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None):
         msgs = ([{"role": "system", "content": system}] if system else [])
         for m in history or []:
             role = "assistant" if m.get("role") in ("assistant", "model") else "user"
             msgs.append({"role": role, "content": str(m.get("content", ""))})
         msgs.append({"role": "user", "content": prompt})
-        body = {"model": p.model, "messages": msgs, "max_tokens": max_tokens, "temperature": temperature}
+        body = {"model": model or p.model, "messages": msgs, "max_tokens": max_tokens, "temperature": temperature}
         r = self.http.post(p.base_url.rstrip("/") + "/chat/completions",
                            headers={"Authorization": f"Bearer {p.key}"}, json=body, timeout=timeout)
         return r, self._openai_text
@@ -274,7 +275,7 @@ class AIRouter:
         return (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
     def ask(self, prompt, system=None, history=None, tier=None, max_tokens=400,
-            temperature=0.8, timeout=25):
+            temperature=0.8, timeout=12):
         """يرجّع نص الرد أو None. لا يرمي أبداً."""
         try:
             if not self.providers:
@@ -287,8 +288,16 @@ class AIRouter:
                 status = None
                 try:
                     fn = self._gemini if p.provider == "gemini" else self._openai
-                    r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout)
+                    # tier سريع + مفتاح Gemini بموديل القوي الافتراضي → نجرّب الموديل السريع (أسرع بكثير)،
+                    # وإذا انرفض (موديل غير موجود/غير مدعوم) نرجع للموديل الأصلي بنفس الطلب.
+                    fast = (tier in ("gemma", "fast", "cheap") and p.provider == "gemini"
+                            and p.model == DEFAULT_GEMINI_STRONG and p.tier != "fast")
+                    r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout,
+                                    model=DEFAULT_GEMINI_FAST if fast else None)
                     status = getattr(r, "status_code", 200)
+                    if fast and status in (400, 404):
+                        r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout)
+                        status = getattr(r, "status_code", 200)
                     if status != 200:
                         last = f"{p.provider}: HTTP {status}"
                         self._mark_fail(p, status)

@@ -463,14 +463,14 @@ for mode in ("separate", "same"):
     check(f"[{mode}] المدة 0:23", "0:23" in tx, tx)
 
     s = say(b, cl, 222, "alice", "9")
-    check(f"[{mode}] رقم غلط", "رقم غير صحيح" in texts(s), texts(s))
+    check(f"[{mode}] رقم غلط", any(v in texts(s) for v in bot.M.variants("bad_choice")), texts(s))
     DL["urls"].clear()
     s = say(b, cl, 222, "alice", "2")
     check(f"[{mode}] اختيار 2 ← نزّل 720p", DL["urls"] == ["https://cdn/b720.mp4"], str(DL["urls"]))
     check(f"[{mode}] انرسل فيديو", kinds(s).count("video") == 1, str(kinds(s)))
     check(f"[{mode}] تنظيف المؤقت", not any(bot.TMP_DIR.iterdir()))
     s = say(b, cl, 222, "alice", "1")
-    check(f"[{mode}] بعد الاختيار ما فيه طلب مفتوح", "ما عندي طلب" in texts(s), texts(s))
+    check(f"[{mode}] بعد الاختيار ما فيه طلب مفتوح", any(v in texts(s) for v in bot.M.variants("no_pending")), texts(s))
 
     # xma_clip
     s = say(b, cl, 222, "alice", None, "xma_clip",
@@ -517,7 +517,7 @@ for mode in ("separate", "same"):
 
     cl2.private_request = boom
     s = say(b2, cl2, 333, "bob", url)
-    check(f"[{mode}] فشل فحص المتابعة ← رسالة خطأ مو متابعة", "ما قدرت أتأكد" in texts(s), texts(s))
+    check(f"[{mode}] فشل فحص المتابعة ← رسالة خطأ مو متابعة", any(v in texts(s) for v in bot.M.variants("gate_error")), texts(s))
 
 # ═════════════ 3) كاروسيل + ستوريات ═════════════
 print("▶ كاروسيل وستوريات")
@@ -819,7 +819,7 @@ check("الكوكيز مرّت لـ yt-dlp", YT["last_info_opts"].get("cookiefil
 # throttle ما يروح لـ yt-dlp
 W.media[REEL_PK] = Exception("429 Too Many Requests please wait a few minutes")
 s = say(b, cl, 222, "alice", url)
-check("429 ← رسالة تحديد طلبات", "محدد الطلبات" in texts(s), texts(s))
+check("429 ← رسالة تحديد طلبات", any(v in texts(s) for v in bot.M.variants("err_busy")), texts(s))
 
 # رابط share
 W.media[REEL_PK] = reel_media()
@@ -840,10 +840,10 @@ KEEP_RATE[0] = True
 sent_ok = 0
 for i in range(22):
     last = say(b, cl, 555, "zed", "انستا ping")
-    if "هدّي شوي" not in texts(last):
+    if not any(v in texts(last) for v in bot.M.variants("rate")):
         sent_ok += 1
 check("أول 20 طلب تمر", sent_ok == 20, str(sent_ok))
-check("بعد 20 طلب ← تهدئة", "هدّي شوي" in texts(last), texts(last))
+check("بعد 20 طلب ← تهدئة", any(v in texts(last) for v in bot.M.variants("rate")), texts(last))
 last = say(b, cl, 555, "zed", "hi")
 check("المساعدة لا تتأثر بالحد", "هلا بيك" in texts(last), texts(last))
 KEEP_RATE[0] = False
@@ -872,6 +872,7 @@ check("poll: ما يعيد معالجة نفس الرسالة", cl.sent == [], s
 pend_item = mk_item(223, text=f"https://www.instagram.com/reel/{REEL_CODE}/", ts=base_ts + 50)
 W.pending_inbox = [mk_thread(223, "pend", [pend_item], tid="3402823668417108888")]
 cl.sent.clear()
+b.cfg["pending_every"] = 2          # اختبار منطق الدورات الزوجية نفسه (الافتراضي صار كل 3)
 b.poll_once()  # دورة 3 — بدون معلّق
 check("poll: الطلبات المعلّقة تُفحص بالدورات الزوجية فقط", cl.sent == [] and not cl.approved)
 b.poll_once()  # دورة 4
