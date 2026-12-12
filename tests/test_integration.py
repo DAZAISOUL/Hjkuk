@@ -66,7 +66,7 @@ class IG(FakeClient):
 
     def __init__(self):
         super().__init__()
-        self.inbox, self.dm, self.videos = [], [], []
+        self.inbox, self.dm, self.videos, self.cards = [], [], [], []
         self.owner_followers = set()
         self.follow_bot = set()
 
@@ -90,7 +90,7 @@ class IG(FakeClient):
         self.dm.append((str(tid), text))
 
     def direct_send_video(self, path, thread_ids=None, **kw):
-        self.videos.append((Path(path).name, thread_ids))
+        (self.cards if Path(path).name.startswith('card_') else self.videos).append((Path(path).name, thread_ids))
         return SimpleNamespace(id="v")
 
     direct_send_photo = direct_send_video

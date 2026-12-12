@@ -2,6 +2,7 @@
 """أوامر النقاط بالعربي (تشتغل بالدايركت وبالكروب) — فوق محرّك economy.py"""
 
 import re
+import threading
 
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 INVISIBLE = re.compile("[​-‏‪-‮⁦-⁩﻿]")
@@ -47,6 +48,7 @@ class PointsUI:
     def __init__(self, eco, owner_pk=None, brand="@V6IL9V", get_pk=None):
         """get_pk(username)->pk|None: اختياري للبحث عن مستخدم برا قاعدة النقاط."""
         self.eco = eco
+        self._tl = threading.local()
         self.owner_pk = str(owner_pk) if owner_pk else None
         self.brand = brand
         self.get_pk = get_pk
@@ -96,6 +98,19 @@ class PointsUI:
     # ───────────── المدخل الرئيسي
     def handle(self, pk, username, text, where="dm"):
         """يرجّع نص الرد، أو None إذا النص مو أمر نقاط."""
+        return self.handle_ex(pk, username, text, where)[0]
+
+    def _set_card(self, spec):
+        self._tl.card = spec
+
+    def handle_ex(self, pk, username, text, where="dm"):
+        """(نص الرد، مواصفات بطاقة أو None). البطاقة اختيارية: المضيف يرسمها لو قدر ويرسل النص دائماً."""
+        self._tl.card = None
+        out = self._handle(pk, username, text, where)
+        card, self._tl.card = getattr(self._tl, "card", None), None
+        return out, (card if out else None)
+
+    def _handle(self, pk, username, text, where):
         sp = self._split(text)
         if not sp:
             return None
@@ -123,6 +138,17 @@ class PointsUI:
         if a["title"]:
             lines.append(f"🏷 لقبك: {a['title']}")
         lines.append("\nاكتب: يومي | متجر | مهام | توب")
+        rows = []
+        if r["next_at"]:
+            tot = max(1, r["next_at"])
+            rows.append({"text": f"التقدم لرتبة {r['next_name']}", "value": f"{fmt_n(a['score'])}/{fmt_n(r['next_at'])}",
+                         "progress": a["score"] / tot})
+        if a["title"]:
+            rows.append({"text": "لقبك", "value": a["title"]})
+        self._set_card({"kind": "stat", "title": "رصيدك", "me": True, "note": "المحفظة",
+                        "stats": [(fmt_n(a["balance"]), "نقطة", True), (r["name"], "الرتبة"),
+                                  (str(a["streak"]), "سلسلة اليومي"), (fmt_n(a["week_score"]), "نشاط الأسبوع")],
+                        "rows": rows})
         return "\n".join(lines)
 
     def c_daily(self, pk, username, args, where):
@@ -134,6 +160,10 @@ class PointsUI:
             msg += f"\n🎁 مكافأة الأسبوع الكامل: +{r['bonus']}"
         else:
             msg += f"\n(كل يوم متتالي يزيد راتبك، وكل 7 أيام مكافأة)"
+        self._set_card({"kind": "stat", "title": "راتبك اليومي", "me": True, "note": "يومي",
+                        "stats": [(f"+{r['amount']}", "نقطة", True), (str(r["streak"]), "سلسلة (يوم)"),
+                                  (fmt_n(self.eco.balance(pk)), "رصيدك")],
+                        "rows": [{"text": "مكافأة الأسبوع الكامل", "value": f"+{r['bonus']}"}] if r["bonus"] else []})
         return msg + f"\n💰 رصيدك: {fmt_n(self.eco.balance(pk))}"
 
     def c_top(self, pk, username, args, where):
@@ -152,6 +182,10 @@ class PointsUI:
             nm = f"@{r['username']}" if r["username"] else "مستخدم"
             t = f" «{r['title']}»" if r["title"] else ""
             lines.append(f"{m} {nm}{t} {r['rank']['emoji']} — {fmt_n(r['score'])}")
+        self._set_card({"kind": "list", "title": title.split(" ", 1)[1], "subtitle": "لوحة الصدارة", "note": "توب",
+                        "rows": [{"text": f"@{r['username']}" if r["username"] else "مستخدم", "pk": r["pk"],
+                                  "sub": f"{r['rank']['emoji']} {r['rank']['name']} · {fmt_n(r['score'])} نشاط"
+                                         + (f" · «{r['title']}»" if r["title"] else "")} for r in rows]})
         place, sc = self.eco.my_place(pk, period if period != "all" else "week")
         if period != "all":
             lines.append(f"\nمركزك: {place} ({fmt_n(sc)})" if place else "\nما عندك نشاط بهالفترة بعد.")
@@ -172,6 +206,11 @@ class PointsUI:
             lines.append(f"\n{r['emoji']} أسعارك فيها خصم رتبتك {int(r['discount'] * 100)}%")
         lines.append("\n💡 الأسعار تتعدل تلقائياً حسب حركة السوق.")
         lines.append("رصيدك: " + fmt_n(e.balance(pk)))
+        self._set_card({"kind": "stat", "title": "المتجر", "subtitle": "أسعار الخدمات بالنقاط", "note": "متجر",
+                        "me": True,
+                        "stats": [(fmt_n(e.balance(pk)), "رصيدك", True)],
+                        "rows": [{"text": name, "value": (str(e.price(key, pk)) if e.price(key, pk) else "مجاني")}
+                                 for key, name in ITEM_NAMES][:12]})
         return "\n".join(lines)
 
     def c_quest(self, pk, username, args, where):
@@ -180,6 +219,12 @@ class PointsUI:
             mark = "✅" if q["done"] else "▫️"
             lines.append(f"{mark} {q['name']}: {q['have']}/{q['need']} ← جائزة {q['reward']}")
         lines.append("\nالمهام تنحسب تلقائياً: اليومي، رسائل الكروب، التصويت، الردود عليك.")
+        qs = list(self.eco.quest_progress(pk))
+        self._set_card({"kind": "stat", "title": "مهام الأسبوع", "me": True, "note": "مهام",
+                        "stats": [(f"{sum(1 for q in qs if q['done'])}/{len(qs)}", "منجزة", True)],
+                        "rows": [{"text": q["name"], "value": f"{q['have']}/{q['need']}",
+                                  "sub": f"الجائزة {q['reward']} نقطة", "progress": min(1, q["have"] / max(1, q["need"]))}
+                                 for q in qs]})
         return "\n".join(lines)
 
     def _target_amount(self, args):

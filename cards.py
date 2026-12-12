@@ -7,6 +7,7 @@
 """
 import io
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,46 @@ PAD = 48
 BG1, BG2 = (0, 0, 0), (18, 18, 18)
 PANEL, TILE, LINE = (10, 10, 10), (22, 22, 22), (62, 62, 62)
 TEXT, MUTED, DIM = (255, 255, 255), (150, 150, 150), (96, 96, 96)
+
+_cmap_cache = {}
+
+
+def _cmap():
+    """مجموعة الحروف الموجودة فعلياً بالخط المرفق (fontTools لو متوفر، وإلا None)."""
+    if "v" not in _cmap_cache:
+        try:
+            from fontTools.ttLib import TTFont
+            f = TTFont(str(FONT_DIR / "DejaVuSans.ttf"), lazy=True)
+            _cmap_cache["v"] = frozenset(f.getBestCmap())
+            f.close()
+        except Exception:
+            _cmap_cache["v"] = None
+    return _cmap_cache["v"]
+
+
+_BAD_CAT = {"So", "Sk", "Cf", "Cs", "Co", "Cn", "Cc"}
+
+
+def clean(text):
+    """يحوّل الخطوط المزخرفة (𝓐 ａ Ⓐ ﷲ…) لحروف عادية (NFKC) ويحذف اللي ما يدعمه الخط (ايموجي/رموز)
+    بدل ما يطلع مستطيل. ما يلمس العربي ولا التشكيل."""
+    text = unicodedata.normalize("NFKC", str(text or ""))
+    cm = _cmap()
+    out = []
+    for ch in text:
+        if ch in "\n\t":
+            out.append(" ")
+        elif ch.isspace():
+            out.append(" ")
+        elif unicodedata.category(ch) == "Cf":
+            continue                 # أحرف تحكم/عرض صفري (ZWJ…) تخرّب التشكيل وما تنرسم
+        elif cm is not None:
+            if ord(ch) in cm:
+                out.append(ch)
+        elif ord(ch) <= 0xFFFF and unicodedata.category(ch) not in _BAD_CAT:
+            out.append(ch)
+    return re.sub(r" {2,}", " ", "".join(out)).strip()
+
 
 _ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 RAQM = features.check("raqm")
@@ -38,7 +79,7 @@ def _font(size, bold=False):
 
 def shape(text):
     """نص جاهز للرسم. مع Raqm يرجع كما هو، وبدونه تشكيل + ترتيب بصري."""
-    text = str(text or "")
+    text = clean(text)
     if RAQM or not _ARABIC.search(text):
         return text
     import arabic_reshaper
@@ -103,10 +144,16 @@ def _gradient(size, c1, c2, vertical=False):
     return Image.composite(top, base, mask)
 
 
-def _canvas(height):
+def _canvas(height, brand=""):
     img = _gradient((W, height), BG1, BG2, vertical=True)
     d = ImageDraw.Draw(img, "RGBA")
     d.rounded_rectangle((28, 28, W - 28, height - 28), 36, fill=PANEL + (245,), outline=LINE, width=2)
+    mark = clean(brand)
+    if mark:   # علامة مائية خفيفة (طبقة شفافة منفصلة، الألفا ما يشتغل مباشرة مع النص)
+        layer = Image.new("RGBA", (W, height), (0, 0, 0, 0))
+        _text(ImageDraw.Draw(layer), (W / 2, height / 2), mark, _font(110, True), (255, 255, 255, 22), "mm")
+        img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+        d = ImageDraw.Draw(img, "RGBA")
     img.paste(_gradient((W - 60, 8), (255, 255, 255), (70, 70, 70)), (30, 32))
     return img, ImageDraw.Draw(img, "RGBA")
 
@@ -131,9 +178,12 @@ def _tile(d, x, y, w, h, value, label, strong=False):
 def _footer(d, height, brand, note=""):
     y = height - 74
     d.line((PAD + 10, y - 14, W - PAD - 10, y - 14), fill=LINE, width=2)
-    _text(d, (PAD + 10, y + 10), brand or "", _font(24, True), MUTED, "lm")
+    mark = clean(brand)
+    left = f"© {datetime.now().year} {mark}".strip()
+    _text(d, (PAD + 10, y + 10), left, _font(22, True), MUTED, "lm")
+    _text(d, (PAD + 10 + width(left, _font(22, True)) + 16, y + 10), "جميع الحقوق محفوظة", _font(20), DIM, "lm")
     stamp = (note + "  ·  " if note else "") + datetime.now().strftime("%Y-%m-%d %H:%M")
-    _text(d, (W - PAD - 10, y + 10), stamp, _font(22), DIM, "rm")
+    _text(d, (W - PAD - 10, y + 10), stamp, _font(20), DIM, "rm")
 
 
 def _jpeg(img):
@@ -190,11 +240,11 @@ def profile_card(user, brand="", avatar=None):
     """بطاقة بروفايل: صورة المستخدم + اسم + حالة + منشورات/متابعين/يتابع."""
     u = user or {}
     username = u.get("username") or "—"
-    name = (u.get("full_name") or "").strip() or username
+    name = clean(u.get("full_name")) or username
     bio = (u.get("biography") or "").strip()
     bio_lines = wrap(bio, _font(28), W - 2 * PAD - 20, 4) if bio else []
     height = 340 + (44 if u.get("category") else 0) + max(len(bio_lines), 1) * 42 + 290
-    img, d = _canvas(height)
+    img, d = _canvas(height, brand)
     right = W - PAD - 10
     av = avatar_image(avatar, 188, username)
     img.paste(av, (right - av.size[0], 84), av)
@@ -245,7 +295,7 @@ def list_card(title, subtitle, rows, stats=(), brand="", page=None, pages=None, 
     row_h = 84
     stat_h = 150 if stats else 0
     height = 250 + (stat_h + 30 if stats else 0) + nrows * row_h + 130
-    img, d = _canvas(height)
+    img, d = _canvas(height, brand)
     right = W - PAD - 10
     _text(d, (right, 84), fit(title, _font(54, True), W - 2 * PAD - 20), _font(54, True), TEXT, "ra")
     if subtitle:
@@ -280,4 +330,58 @@ def list_card(title, subtitle, rows, stats=(), brand="", page=None, pages=None, 
         _text(d, (W / 2, y + 40), empty, _font(34, True), TEXT, "mm")
     pg = f"صفحة {page}/{pages}" if page and pages and pages > 1 else ""
     _footer(d, height, brand, " · ".join(x for x in (note, pg) if x))
+    return _jpeg(img)
+
+
+def stat_card(title, subtitle="", stats=(), rows=(), avatar=None, initial="?", brand="", note="", empty=""):
+    """بطاقة عامة (رصيد/يومي/مهام/متجر/تحليل): رأس + صورة اختيارية + مربعات أرقام + صفوف.
+    stats: (قيمة، عنوان[، مميّز]) حتى 4. rows: نص | dict(text, value, sub, progress 0..1)."""
+    stats = list(stats)[:4]
+    rows = [_row(r) for r in rows][:14]
+    head_h = 230
+    stat_h = 150 if stats else 0
+    row_h = 78
+    height = head_h + (stat_h + 30 if stats else 0) + max(len(rows), 1 if empty else 0) * row_h + 150
+    img, d = _canvas(height, brand)
+    right = W - PAD - 10
+    tx = right
+    if avatar is not None or initial:
+        av = avatar_image(avatar, 150, initial)
+        img.paste(av, (right - av.size[0], 70), av)
+        d = ImageDraw.Draw(img, "RGBA")
+        tx = right - av.size[0] - 28
+    _text(d, (tx, 96), fit(title, _font(50, True), tx - PAD - 20), _font(50, True), TEXT, "ra")
+    if subtitle:
+        _text(d, (tx, 168), fit(subtitle, _font(28), tx - PAD - 20), _font(28), MUTED, "ra")
+    y = head_h
+    if stats:
+        n = len(stats)
+        tw = (W - 2 * PAD - 20 - (n - 1) * 20) // n
+        for i, s in enumerate(stats):
+            _tile(d, PAD + 10 + (n - 1 - i) * (tw + 20), y, tw, stat_h, str(s[0]), s[1], bool(len(s) > 2 and s[2]))
+        y += stat_h + 30
+    left = PAD + 10
+    for r in rows:
+        d.rounded_rectangle((left, y, right, y + row_h - 10), 20, fill=TILE, outline=LINE, width=1)
+        two = bool(r.get("sub"))
+        has_bar = r.get("progress") is not None
+        ty = y + ((26 if (two or has_bar) else 34))
+        val = str(r.get("value", ""))
+        vw = int(width(val, _font(28, True))) + 20 if val else 0
+        if val:
+            _text(d, (left + 24, ty), val, _font(28, True), TEXT, "lm")
+        _text(d, (right - 22, ty), fit(r.get("text", ""), _font(28, True), right - left - vw - 60),
+              _font(28, True), TEXT, "rm")
+        if two:
+            _text(d, (right - 22, y + 55), fit(r["sub"], _font(20), right - left - 60), _font(20), MUTED, "rm")
+        if has_bar:
+            bx0, bx1, by = left + 24, right - 22, y + 54
+            d.rounded_rectangle((bx0, by, bx1, by + 8), 4, fill=LINE)
+            p = max(0.0, min(1.0, float(r["progress"])))
+            if p > 0:
+                d.rounded_rectangle((bx1 - (bx1 - bx0) * p, by, bx1, by + 8), 4, fill=TEXT)
+        y += row_h
+    if not rows and empty:
+        _text(d, (W / 2, y + 40), empty, _font(34, True), TEXT, "mm")
+    _footer(d, height, brand, note)
     return _jpeg(img)

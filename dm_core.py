@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from collections import OrderedDict, deque
 from datetime import datetime, timezone
@@ -1647,6 +1648,63 @@ class Bot:
             log.warning("البطاقة فشلت، نكمل بالنص: %s", e)
             return False
 
+    def pic_for(self, pk, cached_only=False):
+        """رابط صورة حساب (كاش يوم). cached_only=True ما يسوي طلب شبكة (للقوائم)."""
+        cache = self.__dict__.setdefault("_pics", {})
+        hit = cache.get(str(pk))
+        if hit and time.time() - hit[0] < 86400:
+            return hit[1]
+        if cached_only:
+            return ""
+        try:
+            info = self.cl.user_info(int(pk))
+            url = str(getattr(info, "profile_pic_url", "") or "")
+        except Exception as e:
+            if is_login_required(e):
+                raise
+            url = ""
+        cache[str(pk)] = (time.time(), url)
+        return url
+
+    def _warm_pics(self, pks):
+        def run():
+            for pk in pks:
+                try:
+                    self.pic_for(pk)
+                except Exception:
+                    return
+        threading.Thread(target=run, daemon=True).start()
+
+    def send_spec_card(self, thread_id, spec, pk="", username=""):
+        """يرسم بطاقة من مواصفات PointsUI/الكروب ويرسلها. الفشل = False والنص يكمل."""
+        if not spec:
+            return False
+
+        def build():
+            import cards
+            if spec.get("kind") == "list":
+                rows, urls, missing = [], [], []
+                for r in spec.get("rows", []):
+                    r = dict(r)
+                    url = self.pic_for(r.pop("pk", ""), cached_only=True) if r.get("pk") else ""
+                    if not url and r.get("pk"):
+                        missing.append(r["pk"])
+                    r["url"] = url
+                    rows.append(r)
+                if missing:
+                    self._warm_pics(missing[:12])
+                imgs = cards.fetch_images([r["url"] for r in rows if r["url"]])
+                for r in rows:
+                    r["avatar"] = imgs.get(r.pop("url"))
+                return cards.list_card(spec.get("title", ""), spec.get("subtitle", ""), rows, brand=self.brand,
+                                       note=spec.get("note", ""), empty="ما في أحد")
+            url = self.pic_for(pk) if spec.get("me") and pk else ""
+            av = cards.fetch_images([url]).get(url) if url else None
+            return cards.stat_card(spec.get("title", ""), spec.get("subtitle") or (f"@{username}" if username else ""),
+                                   spec.get("stats", ()), spec.get("rows", ()), avatar=av,
+                                   initial=(username or "?")[:1], brand=self.brand, note=spec.get("note", ""))
+        return self.send_card(thread_id, build)
+
     def follow_message(self, status):
         self.refresh_names()
         links = []
@@ -1696,7 +1754,15 @@ class Bot:
         if typ == "help":
             return self.send_text(c.thread_id, M["help"])
         if typ == "points":
-            reply = self.ui.handle(c.uid, c.username, intent["text"], where="dm") if self.ui else None
+            reply, spec = None, None
+            if self.ui:
+                ex = getattr(self.ui, "handle_ex", None)
+                if callable(ex):
+                    reply, spec = ex(c.uid, c.username, intent["text"], where="dm")
+                else:
+                    reply = self.ui.handle(c.uid, c.username, intent["text"], where="dm")
+            if spec:
+                self.send_spec_card(c.thread_id, spec, c.uid, c.username)     # صورة + نص (مو بدل بعض)
             return self.send_text(c.thread_id, reply or M["help"])
         # ما بعد هنا: كل شي ثقيل (تحميل/ستوري/بروفايل/ذكاء) يروح للمسار الثقيل،
         # فالنقاط والأوامر السريعة (فوق) ما تنتظر خلف تحميل أبداً، حتى لنفس المستخدم.
