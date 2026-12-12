@@ -105,13 +105,54 @@ class GroupTests(tf.Base):
     def test_speaker_block_separates_people(self):
         self.say("انا احب الشاي", uid="201")
         self.say("وانا اكره الشاي", uid="202")
-        sysmsg = self.svc._build_system("G1", "منو يحب الشاي", "202", "user2", "@user1")
-        ok("السائل الحالي" in sysmsg and "@user2" in sysmsg, sysmsg[-600:])
-        ok("@user1 وهو شخص مختلف" in sysmsg.replace("كاتبها ", "").replace("الرسالة المردود عليها ", "@user1 وهو شخص مختلف") or "شخص مختلف عن السائل" in sysmsg)
-        ok("لا تنسب كلام" in sysmsg and "آخر رسائل @user2 نفسه" in sysmsg, sysmsg[-600:])
-        mine = sysmsg.split("آخر رسائل @user2 نفسه")[1]
+        t1, t2 = self.svc._tag("201"), self.svc._tag("202")
+        ok(t1 != t2 and t1.startswith("#") and len(t1) == 4, (t1, t2))
+        sysmsg = self.svc._build_system("G1", "منو يحب الشاي", "202", "user2", self.svc._who("201", "user1"))
+        ok(f"السائل الحالي (اللي تجاوبه هسة): {t2} @user2" in sysmsg, sysmsg[-700:])
+        ok("وهو شخص مختلف عن السائل" in sysmsg and f"{t1} @user1" in sysmsg, sysmsg[-700:])
+        ok("لا تنسب كلام" in sysmsg and f"آخر رسائل {t2} @user2 (Name 2) نفسه" in sysmsg, sysmsg[-700:])
+        mine = sysmsg.split("نفسه")[1]
         ok("وانا اكره الشاي" in mine and "انا احب الشاي" not in mine, mine)
-        ok("أعضاء ثانيين" in sysmsg and "@user1" in sysmsg.split("أعضاء ثانيين")[1], "roster")
+        ok("أعضاء ثانيين" in sysmsg and t1 in sysmsg.split("أعضاء ثانيين")[1], "roster")
+
+    def test_lookalike_usernames_get_distinct_identity(self):
+        svc = self.svc
+        svc.names.update({"301": "i6ll9ll", "302": "v6il9v", "303": "i6l19ll"})
+        svc.fullnames.update({"301": "M", "302": "𝓥𝓲𝓵 😀 فيل", "303": "M"})
+        tags = {svc._tag(u) for u in ("301", "302", "303")}
+        ok(len(tags) == 3, tags)
+        ok("(Vil فيل)" in svc._who("302", "v6il9v") or "(" in svc._who("302", "v6il9v"), svc._who("302", "v6il9v"))
+        ok("(M)" in svc._who("301", "i6ll9ll"))
+
+    def test_reply_addressed_only_when_busy(self):
+        self.say("هلا", uid="201")
+        ok(self.svc._addressed("G1", "201", "user1", "جوابي") == "جوابي", "واحد بس يحچي: بدون اسم")
+        self.say("وانا هنا", uid="202")
+        out = self.svc._addressed("G1", "201", "user1", "جوابي")
+        ok(out.startswith("@user1، ") or out.startswith("Name 1، "), out)
+        ok(self.svc._addressed("G1", "201", "user1", "يا user1 جوابي").startswith("يا user1"), "ما يكرر الاسم")
+
+    def test_ai_jobs_parallel_per_user_and_profile_nonblocking(self):
+        keys = []
+        class Ex:
+            def submit(self, key, fn, *a, **k):
+                keys.append(key)
+        self.svc.ai = type("A", (), {"available": lambda s: True, "ask": lambda s, *a, **k: "x"})()
+        self.host.heavy = Ex()
+        self.svc.eco = None
+        self.say("اوليفر شنو اخبارك اليوم", uid="201")
+        self.T[0] += 30
+        self.say("اوليفر وانت شلونك بعد", uid="202")
+        ok(keys == ["g:G1:201", "g:G1:202"], keys)
+        called = []
+        self.cl.user_info = lambda pk: called.append(pk) or type("I", (), {"username": "u", "full_name": "n"})()
+        r = self.svc._profile_cached("203")
+        ok(r == {}, "أول مرة: ما ننتظر")
+        for _ in range(100):
+            if called and "203" not in self.svc._profile_warming:
+                break
+            import time; time.sleep(0.01)
+        ok(called == [203] and self.svc._profile_cached("203").get("full_name") == "n", called)
 
     def test_engagement_spec(self):
         self.say("هلا", uid="201")
