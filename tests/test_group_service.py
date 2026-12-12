@@ -495,7 +495,7 @@ class AITests(Base):
         self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر شلونك")])])
         ok(eco.kinds("charge") == [("charge", "201", "ai_group", "q1")])
         ok(self.cl.sent[-1]["text"] == "اهلا بيك" and self.cl.sent[-1]["reply"] == "q1")
-        ok(self.host.executor.keys == ["g:G1"])
+        ok(self.host.executor.keys == ["g:G1:201"])
         ok("شلونك" in ai.calls[0][0])
 
     def test_hamza_variant_and_owner_exempt(self):
@@ -530,7 +530,7 @@ class AITests(Base):
         eco, ai = FakeEco(), FakeAI(["رد"])
         self.make(eco=eco, ai=ai, ex=ex)
         self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر هلا")])])
-        ok(len(ex.jobs) == 1 and ex.jobs[0][0] == "g:G1" and ai.calls == [] and self.cl.sent == [])
+        ok(len(ex.jobs) == 1 and ex.jobs[0][0] == "g:G1:201" and ai.calls == [] and self.cl.sent == [])
         ex.run()
         ok(len(ai.calls) == 1 and self.cl.sent[-1]["text"] == "رد")
 
