@@ -486,6 +486,7 @@ class GroupService:
 
     # ───────────────────────── رسائل الذاكرة ─────────────────────────
     def _log_message(self, iid, tid, uid, uname, text, ts, is_bot, is_reply=False):
+        fresh = False
         try:
             with self.lock:
                 cur = self.db.execute(
@@ -500,8 +501,11 @@ class GroupService:
                         "ON CONFLICT(thread_id,user_id,day) DO UPDATE SET msg_count=msg_count+1, "
                         "username=excluded.username", (tid, uid, uname, day))
                 self.db.commit()
+                fresh = bool(cur.rowcount) and not is_bot
         except Exception as e:
             log.error("log_message failed: %s", e)
+        if fresh and self.memory is not None:           # بعد تحرير القفل (الذاكرة تاخذ القفل بنفسها)
+            self.memory.observe(uid, tid, uname, text)
 
     # ───────────────────────── واجهة انستقرام الخام ─────────────────────────
     def _raw(self, endpoint, params=None, data=None, with_signature=True):
@@ -1069,6 +1073,32 @@ class GroupService:
                        "AND is_bot=0 ORDER BY ts DESC, rowid DESC LIMIT ?", (tid, str(uid), n), "all") or []
         return list(reversed(rows))
 
+    WARMTH = ("تفاعل مع الأعضاء: (1) سايره: طابق طول رسالته وطاقته ولهجته وايموجيه تقريباً (بدون تقليد حرفي ولا "
+              "سخرية من أسلوبه). (2) استعمل اللي تعرفه عنه بشكل طبيعي وعابر مثل صديق يتذكر (بدون سرد قائمة ولا "
+              "'حسب بياناتي'). (3) خلّيه يحس إنك تهتم: تذكّر كلامه، شجّعه بصدق، احتفل بإنجازاته، ردّ بدفء، وأحياناً "
+              "(مو دائماً) سؤال متابعة قصير عن اهتمامه. المدح يكون صادق ومحدد مو مبالغ. (4) إذا يبين زعلان أو حزين "
+              "خفف المزاح وكن لطيف. (5) ذكي ومفيد: جاوب بدقة أول، وبعدين الأسلوب. (6) لا تذكر معلومات خاصة عنه "
+              "بحضور غيره ولا تفتح مواضيع حساسة.")
+
+    def _learned_block(self, tid, uid, uname):
+        """اللي تعلّمه البوت عن السائل (أسلوب + اهتمامات) + تعليمات المسايرة والتودد."""
+        out = []
+        try:
+            if uid and self.memory is not None:
+                st = self.memory.describe_style(self.memory.get_profile(uid, tid))
+                facts = self.memory.get_user_facts(uid, tid, 8)
+                alias = self.memory.get_alias(uid)
+                if alias:
+                    out.append(f"لقبه عند الربع: {alias}")
+                if st:
+                    out.append(f"أسلوبه: {st}")
+                if facts:
+                    out.append("اللي تعرفه عنه (لا تذكره كله، فقط لو ينسب للكلام): " + " | ".join(facts))
+        except Exception:
+            pass
+        head = "عن السائل الحالي (تعلّمته من كلامه):\n  " + "\n  ".join(out) + "\n" if out else ""
+        return head + self.WARMTH
+
     def _speaker_block(self, tid, uid, uname, qauthor, recent):
         """قسم صريح يفرّق السائل الحالي عن باقي الأعضاء حتى ما يخلط البوت بينهم (رمز # فريد لكل شخص)."""
         me = self._who(uid, uname) if uid else f"@{uname}"
@@ -1087,6 +1117,7 @@ class GroupService:
                      "وليس على شكل اليوزر. لا تنسب كلام أو رأي أو صفة أو سؤال شخص لشخص ثاني أبداً. "
                      "أي معلومة عن شخص تخصه هو بس. إذا مو متأكد منو قال شي، قل ما متأكد بدل التخمين. "
                      "جاوب السائل الحالي هو بس، ولا تعتبر أي عضو ثاني هو السائل. لا تكتب الرمز # بردك.")
+        lines.append(self._learned_block(tid, uid, uname))
         mine = self._user_recent(tid, uid, 6) if uid else []
         if mine:
             lines.append(f"آخر رسائل {me} نفسه (حتى تعرف سياقه هو بالتحديد):\n"
@@ -1167,7 +1198,7 @@ class GroupService:
         try:
             def ask_fn(prompt, system):
                 return self.ai.ask(prompt, system=system, tier="fast", max_tokens=700, temperature=0.2)
-            self.memory.digest(tid, ask_fn, min_new=60)
+            self.memory.digest(tid, ask_fn, min_new=60, tagger=self._tag)
         except Exception as e:
             log.error("digest error: %s", e.__class__.__name__)
 
@@ -1177,6 +1208,8 @@ class GroupService:
         try:
             if uname.startswith("user"):
                 uname = self._resolve_name(uid)
+            if self.memory is not None and uid:
+                self.memory.bump_ask(uid, tid)
             system = self._build_system(tid, question, uid, uname, qauthor)
             profile = {k: v for k, v in (self._profile_cached(uid) or {}).items() if k != "profile_pic_url"}
             if profile:
@@ -1895,6 +1928,11 @@ class GroupService:
             if 1 <= len(alias) <= 60:
                 self.memory.add_alias(target_uid, alias)
                 self._reply(f"✅ تمام، راح أتذكر: @{target_uname} = {alias}", tid, item)
+            return
+        if q and self.memory is not None and re.sub(r"[\s!.؟?]+", " ", q).strip() in (
+                "انساني", "انسني", "انسى عني", "امسح معلوماتي", "امسح ذاكرتي", "امسح كل شي عني", "forget me"):
+            self.memory.forget_user(uid)
+            self._reply("تمام، مسحت كل اللي أعرفه عنك. نبدي من جديد 🤍", tid, item)
             return
         if q and self.points_ui is not None:
             try:
