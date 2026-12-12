@@ -158,6 +158,42 @@ class FollowCmdTests(Base):
         ok(any("تعذّر" in t for t in self.cl.texts("G1")))
 
 
+class FollowRobustnessTests(Base):
+    def test_non_admin_gets_refusal(self):
+        self.say(".غير متابعين", uid="201")
+        ok(self.images == [] and any("للأدمن" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
+
+    def test_unexpected_error_still_replies(self):
+        self.host.send_image = lambda tid, data: (_ for _ in ()).throw(RuntimeError("x"))
+        cards.list_card = lambda *a, **k: (_ for _ in ()).throw(ValueError("render"))
+        try:
+            self.say(".غير متابعين")
+        finally:
+            import importlib
+            importlib.reload(cards)
+        ok(any("@user2" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
+
+
+class ConfigEnvTests(unittest.TestCase):
+    def test_env_overrides(self):
+        for m in ("instagrapi", "instagrapi.config", "yt_dlp"):
+            sys.modules.setdefault(m, types.ModuleType(m))
+        import dm_core
+        keys = ("FOLLOW_USERNAME", "BRAND", "BOT_MODE", "CONFIG_JSON", "IG_SESSIONID")
+        old = {k: os.environ.get(k) for k in keys}
+        old_path = dm_core.CONFIG_PATH
+        dm_core.CONFIG_PATH = dm_core.Path("/nonexistent/config.json")
+        try:
+            os.environ.update({"FOLLOW_USERNAME": "@my_personal", "BRAND": "@brand", "IG_SESSIONID": "abc",
+                               "CONFIG_JSON": '{"poll_fast_seconds": 1.2, "follow_username": "ignored"}'})
+            cfg = dm_core.load_config(interactive=False)
+            ok(cfg["follow_username"] == "@my_personal" and cfg["brand"] == "@brand" and cfg["poll_fast_seconds"] == 1.2, cfg)
+        finally:
+            dm_core.CONFIG_PATH = old_path
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
 class AutoAcceptTests(Base):
     def test_follower_requests_auto_accepted_others_voted(self):
         self.host.follows_owner = lambda uid, uname: uid == "300"

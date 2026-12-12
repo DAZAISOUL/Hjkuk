@@ -1129,6 +1129,9 @@ class GroupService:
     # ───────────────────────── أوامر الإدارة ─────────────────────────
     def _handle_management(self, th, tid, item, uid, uname, text):
         if not self._is_admin(th, uid):
+            if text.lstrip().startswith(".") and self._parse_follow_cmd(text) and self._notice_allowed(uid):
+                self._reply("🚫 هذا الأمر للأدمن أو المالك بس.", tid, item)
+                return True
             return False
         rep = item.get("replied_to_message") or {}
         target_uid = str(rep.get("user_id") or "")
@@ -1221,6 +1224,18 @@ class GroupService:
                  "url": u.get("profile_pic_url") or ""} for u in users]
 
     def _follow_job(self, tid, kind, page, members, item):
+        try:
+            self._follow_job_inner(tid, kind, page, members, item)
+        except Exception as e:
+            log.exception("فشل أمر المتابعة")
+            try:
+                self._safe_send(f"⚠️ فشل الأمر ({e.__class__.__name__}). جرب بعد شوي.", tid)
+            except Exception:
+                pass
+            if self._fatal(e):
+                raise
+
+    def _follow_job_inner(self, tid, kind, page, members, item):
         host, size = self.host, max(2, int(self.cfg["follow_page_size"]))
         owner = str(getattr(host, "owner_username", "") or self.owner_pk or "المالك")
         try:

@@ -102,6 +102,16 @@ def load_config(interactive=True):
             print("⚠️ config.json فيه خطأ:", e)
     if os.environ.get("IG_SESSIONID"):
         cfg["sessionid"] = os.environ["IG_SESSIONID"]
+    raw = os.environ.get("CONFIG_JSON", "").strip()           # أي إعداد من متغير بيئة (Railway) بدون config.json
+    if raw:
+        try:
+            cfg.update(json.loads(raw))
+        except Exception as e:
+            print("⚠️ CONFIG_JSON فيه خطأ:", e)
+    for env_key, cfg_key in (("FOLLOW_USERNAME", "follow_username"), ("BRAND", "brand"), ("BOT_MODE", "mode")):
+        v = os.environ.get(env_key, "").strip()
+        if v:
+            cfg[cfg_key] = v
     cfg["sessionid"] = clean_sid(cfg.get("sessionid"))
     if interactive and not cfg["sessionid"] and not (cfg.get("username") and cfg.get("password")):
         print("الصق السيشن ايدي (sessionid) حق حساب البوت ثم Enter:")
@@ -1264,6 +1274,9 @@ class Bot:
         if self.cfg.get("sessionid"):
             self.cookiefile = write_cookiefile(self.cfg["sessionid"], self.my_pk)
         self.baseline()
+        log.info("المالك (حسابك الشخصي) = @%s [%s] — هو الأدمن الدائم وأوامر المتابعة تشتغل عليه", self.target_name, self.target_pk)
+        if self.target_name.lower() == "v6il9v" and not os.environ.get("FOLLOW_USERNAME"):
+            log.warning("⚠️ follow_username الافتراضي (V6IL9V) — اضبط FOLLOW_USERNAME على يوزر حسابك الشخصي بـ Railway")
         if self.eco and self.target_pk:
             self.eco.add_free(self.target_pk)
         if self.ui:
