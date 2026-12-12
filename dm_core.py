@@ -36,7 +36,7 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
-from igcommon import Dedup, VarDict  # noqa: E402
+from igcommon import TONE_GUARD, Dedup, VarDict  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
 LOG_PATH = DATA / "bot.log"
@@ -1928,7 +1928,8 @@ class Bot:
             return
         ans = None
         try:
-            ans = self.ai.ask(prompt, system=self.persona or None, tier=self.cfg.get("ai_tier", "fast"), max_tokens=500)
+            system = (((self.persona + "\n\n") if self.persona else "") + TONE_GUARD) if self.cfg.get("tone_guard", True) else (self.persona or None)
+            ans = self.ai.ask(prompt, system=system, tier=self.cfg.get("ai_tier", "fast"), max_tokens=500)
         except Exception:
             log.exception("ai ask")
         if not ans:

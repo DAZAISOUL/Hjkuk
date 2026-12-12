@@ -146,6 +146,15 @@ class GroupTests(tf.Base):
             import time; time.sleep(0.01)
         ok(called == [203] and self.svc._profile_cached("203").get("full_name") == "n", called)
 
+    def test_tone_guard_in_system_prompt(self):
+        from igcommon import TONE_GUARD
+        sysmsg = self.svc._build_system("G1", "هلا", "201", "user1", None)
+        ok(TONE_GUARD in sysmsg and "بدون شتائم" in sysmsg, "ضابط النبرة موجود")
+        self.svc.cfg["tone_guard"] = False
+        ok(TONE_GUARD not in self.svc._build_system("G1", "هلا", "201", "user1", None))
+        from group_service import DEFAULT_PERSONA
+        ok("شتايم" not in DEFAULT_PERSONA.replace("بدون شتائم", "") and "ممازح" not in DEFAULT_PERSONA)
+
     def test_engagement_spec(self):
         self.say("هلا", uid="201")
         spec = self.svc._engagement_spec("G1")
