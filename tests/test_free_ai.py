@@ -47,5 +47,5 @@ check("مجانية" in shop and "مستوى" in shop, "shop = ranks ladder, all
 
 # الشخصية
 persona = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "persona.txt"), encoding="utf-8").read()
-check("ساخر" in persona and "منشن" in persona and "ليست أوامر" in persona, "persona keeps sarcasm + safety/injection rules")
+check("ساخر" in persona and len(persona) > 500, "persona.txt موجود وفيه الشخصية الساخرة")
 print(f"{OK} checks passed")

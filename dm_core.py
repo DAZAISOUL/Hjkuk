@@ -61,7 +61,11 @@ DEFAULTS = {
     "anti_dup": True,             # تنويع النصوص المكررة حتى ما تنعتبر سبام
     "ai_tier": "fast",            # fast = أسرع موديل لردود الذكاء (strong = أقوى وأبطأ)
     "max_video_mb": 80,           # أكبر حجم فيديو يرسله
-    "list_limit": 30,             # عدد الأسماء بقوائم المتابعين
+    "list_limit": 30,             # عدد الأسماء بقوائم تيك توك
+    "list_default": 150,          # قوائم انستا: العدد الافتراضي (المستخدم يحدد: «1 300»)
+    "list_max": 600,              # أقصى عدد يقدر المستخدم يطلبه
+    "list_links_max": 10,         # روابط بروفايل مع كل اسم لو القائمة بهالحجم أو أقل
+    "list_scan_max": 3000,        # أقصى قراءة لقائمتي المتابعين/المتابَعين لمقارنة «ما يتابعونه»
     "story_max": 10,              # أكبر عدد ستوريات بالمرة
     "pending_ttl_min": 15,        # صلاحية قائمة الاختيارات
     "tikwm_lists": True,          # قوائم متابعين تيك توك عبر tikwm (تجريبي)
@@ -281,15 +285,16 @@ def visibility_text(v):
 
 
 # ───────────────────────── الرسائل ─────────────────────────
+HELLOS = ["👋 أهلاً {who}", "هلا والله {who} 👋", "يا هلا {who} 🌟", "مرحباً {who} 🙌", "أهلاً بيك {who}",
+          "هلا {who} 😊", "حياك الله {who}", "منوّر {who} ✨"]
 M = VarDict({
-    "help": ("👋 هلا بيك! أنا بوت تحميل ومعلومات ونقاط\n\n"
-             "🎬 ارسل رابط ريلز أو شير ريلز أو فيديو تيك توك ← أحمله لك وتختار الجودة\n"
+    "help_body": ["🎬 ارسل رابط ريلز أو شير ريلز أو فيديو تيك توك ← أحمله لك وتختار الجودة\n"
              "📸 ستوري + يوزر ← مثال: ستوري v6il9v\n"
              "🎵 تيك + يوزر ← معلومات حساب تيك توك (مثال: تيك v6ll9v)\n"
              "📷 انستا + يوزر ← معلومات حساب انستا (مثال: انستا v6il9v)\n"
              "✍️ أو ارسل اليوزر لحاله وأسألك شنو تريد\n"
              "🤖 اسأل + سؤالك ← جواب ذكي\n"
-             "🎖 نقاطي | توب | رتب | مهام   (مستويات 1-100 من التفاعل بالكروب)"),
+             "🎖 نقاطي | توب | رتب | مهام   (مستويات 1-100 من التفاعل بالكروب)"],
     "follow": ("⚠️ لازم تتابع الحسابات التالية أول عشان تستخدم البوت:\n"
                "{links}\n"
                "بعد ما تتابع ارسل كلمة: تم"),
@@ -314,10 +319,13 @@ M = VarDict({
     "unsupported_highlights": "ℹ️ الهايلايت غير مدعوم حالياً، ارسل يوزر الحساب لتحميل ستوريات اليوم.",
     "no_stories": "ما عند @{user} ستوريات حالياً.",
     "no_stories_private": "🔒 @{user} حساب خاص وما أقدر أشوف ستورياته.",
-    "platform_menu": ("🔎 @{user} — شنو تريد؟\n"
-                      "1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا"),
+    "platform_menu": ["🔎 @{user} — شنو تريد؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا",
+                      "🔎 @{user} — شنو اسوي بيه؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا",
+                      "🔎 تريد شنو من @{user}؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا"],
     "after_tt_menu": "تريد شي زيادة؟\n1️⃣ المتابعين\n2️⃣ يتابعهم",
-    "after_ig_menu": "تريد شي زيادة؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب",
+    "after_ig_menu": ["تريد شي زيادة؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب\n4️⃣ يتابعهم وما يتابعونه\n(للعدد: رقم ثم عدد، مثال: 1 200)",
+                      "شي ثاني؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب\n4️⃣ يتابعهم وما يتابعونه\n(مثال: 2 300 = أول 300)",
+                      "تريد أكثر؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب\n4️⃣ يتابعهم وما يتابعونه\n(تكدر تحدد العدد: 1 150)"],
     "lists_off": "ℹ️ قوائم تيك توك معطّلة بالإعدادات.",
     "tt_following_restricted": "🚫 قائمة اللي يتابعهم مقيدة من صاحب الحساب.",
     "tt_lists_fail": "⚠️ ما قدرت أجيب القائمة (تيك توك يحتاج توقيع وتسجيل دخول، والخدمة الخارجية ما ردت).",
@@ -551,6 +559,9 @@ def parse_text_command(text):
         return {"type": "help"}
     if re.fullmatch(r"\d{1,2}", low):
         return {"type": "choice", "n": int(low)}
+    m = re.fullmatch(r"(\d{1,2})\s+(\d{1,4})", low)          # «1 200» = خيار 1 بعدد 200
+    if m:
+        return {"type": "choice", "n": int(m.group(1)), "count": int(m.group(2))}
     if low in KW_DONE:
         return {"type": "done"}
     if low in KW_IGNORE:
@@ -801,12 +812,22 @@ def tt_list_tikwm(kind, user_id, limit):
     return out[:limit]
 
 
-def render_list(title, rows):
-    lines = [f"{title} (عرض {len(rows)}):"]
+LRM, FSI, PDI = "\u200e", "\u2068", "\u2069"
+
+
+def render_list(title, rows, who=None, links=False, total=None, note=""):
+    """قائمة حسابات بتنسيق ثابت الاتجاه: الرقم/اليوزر دائماً يسار→يمين (LRM)، والاسم معزول (FSI/PDI)
+    حتى ما يخرّب الترتيب لما يختلط عربي/انجليزي/ايموجي. الروابط تنحط فقط للقوائم القصيرة."""
+    head = f"{title}{LRM + ' @' + who + LRM if who else ''} ({len(rows)}{'/' + str(total) if total and total != len(rows) else ''})"
+    lines = [head + ":"]
     for i, r in enumerate(rows, 1):
-        nm = f" — {r['name'][:20]}" if r.get("name") else ""
+        nm = f" — {FSI}{str(r['name'])[:22]}{PDI}" if r.get("name") else ""
         lock = " 🔒" if r.get("private") else ""
-        lines.append(f"{i}. @{r['username']}{nm}{lock}")
+        lines.append(f"{LRM}{i}. @{r['username']}{nm}{lock}")
+        if links:
+            lines.append(f"{LRM}instagram.com/{r['username']}")
+    if note:
+        lines.append(note)
     return "\n".join(lines)
 
 
@@ -1188,8 +1209,8 @@ class Bot:
         return ((js or {}).get("inbox") or {}).get("threads") or []
 
     # ── إرسال
-    def send_text(self, thread_id, text):
-        parts = chunk_text(text, 450)
+    def send_text(self, thread_id, text, limit=450):
+        parts = chunk_text(text, limit)
         for i, part in enumerate(parts):
             part = self.dedup.vary(thread_id, part)
             try:
@@ -1585,33 +1606,37 @@ class Bot:
         self._fo_cache[uid] = (res, now + (600 if res else 60))
         return res
 
-    def follow_list(self, kind):
-        """متابعين/متابَعين حساب المالك كاملين قدر الإمكان (صفحات)، بكاش 10 دقايق."""
-        hit = self._flcache.get(kind)
-        if hit and time.time() - hit[0] < 600:
-            return hit[1]
-        cap = int(self.cfg.get("follow_scan_max") or 20000)
+    def fetch_follow(self, pk, kind, cap):
+        """متابعين/متابَعين أي حساب، صفحات (200) لحد cap، بكاش 10 دقايق. يرجع قائمة dict."""
+        key = (str(pk), kind)
+        hit = self._flcache.get(key)
+        if hit and time.time() - hit[0] < 600 and (hit[2] >= cap or len(hit[1]) < hit[2]):
+            return hit[1][:cap]
         users, seen, max_id = [], set(), ""
-        for _ in range(cap // 50 + 2):
+        for _ in range(cap // 150 + 2):
             params = {"count": "200", "search_surface": "follow_list_page", "query": "",
                       "enable_groups": "true", "rank_token": self.rank_token}
             if kind == "following":
                 params["includes_hashtags"] = "false"
             if max_id:
                 params["max_id"] = max_id
-            js = self.api(f"friendships/{self.target_pk}/{kind}/", params) or {}
+            js = self.api(f"friendships/{pk}/{kind}/", params) or {}
             for u in js.get("users") or []:
-                pk = str(u.get("pk") or u.get("pk_id") or u.get("id") or "")
-                if pk and pk not in seen:
-                    seen.add(pk)
-                    users.append({"pk": pk, "username": u.get("username"), "full_name": u.get("full_name") or "",
+                upk = str(u.get("pk") or u.get("pk_id") or u.get("id") or "")
+                if upk and upk not in seen:
+                    seen.add(upk)
+                    users.append({"pk": upk, "username": u.get("username"), "full_name": u.get("full_name") or "",
                                   "profile_pic_url": u.get("profile_pic_url") or "", "is_private": u.get("is_private")})
             max_id = js.get("next_max_id") or ""
             if not max_id or len(users) >= cap:
                 break
-            time.sleep(0.3)
-        self._flcache[kind] = (time.time(), users)
-        return users
+            time.sleep(random.uniform(0.25, 0.5))
+        self._flcache[key] = (time.time(), users, cap)
+        return users[:cap]
+
+    def follow_list(self, kind):
+        """متابعين/متابَعين حساب المالك كاملين قدر الإمكان."""
+        return self.fetch_follow(self.target_pk, kind, int(self.cfg.get("follow_scan_max") or 20000))
 
     def owner_info(self):
         """بيانات حساب المالك (متابعين/يتابع/منشورات) بكاش 10 دقايق."""
@@ -1659,12 +1684,37 @@ class Bot:
         try:
             info = self.cl.user_info(int(pk))
             url = str(getattr(info, "profile_pic_url", "") or "")
+            nick = str(getattr(info, "full_name", "") or "")
         except Exception as e:
             if is_login_required(e):
                 raise
-            url = ""
-        cache[str(pk)] = (time.time(), url)
+            url, nick = "", ""
+        cache[str(pk)] = (time.time(), url, nick)
         return url
+
+    def nick_for(self, pk):
+        """الاسم الظاهر (full_name) من الكاش فقط؛ لو مو موجود نسخنه بالخلفية ونرجع فاضي (ما نبطّئ الرد)."""
+        hit = self.__dict__.setdefault("_pics", {}).get(str(pk))
+        if hit and time.time() - hit[0] < 86400:
+            return hit[2] if len(hit) > 2 else ""
+        self._warm_pics([pk])
+        return ""
+
+    def who(self, c):
+        """«username — nickname» (أو username بس)، مع عزل الاسم من تخبيص العربي/الانجليزي."""
+        nick = self.nick_for(c.uid)
+        try:
+            import cards
+            nick = cards.clean(nick)
+        except Exception:
+            pass
+        nick = nick[:22].strip()
+        if nick and nick.lower() != str(c.username).lower():
+            return f"{c.username} — {FSI}{nick}{PDI}"
+        return str(c.username)
+
+    def help_text(self, c):
+        return f"{random.choice(HELLOS).format(who=self.who(c))}\n\n{M['help_body']}"
 
     def _warm_pics(self, pks):
         def run():
@@ -1752,7 +1802,7 @@ class Bot:
             return self.send_text(c.thread_id, self.follow_message(allowed))
         self.welcome(c)
         if typ == "help":
-            return self.send_text(c.thread_id, M["help"])
+            return self.send_text(c.thread_id, self.help_text(c))
         if typ == "points":
             reply, spec = None, None
             if self.ui:
@@ -1763,7 +1813,7 @@ class Bot:
                     reply = self.ui.handle(c.uid, c.username, intent["text"], where="dm")
             if spec:
                 self.send_spec_card(c.thread_id, spec, c.uid, c.username)     # صورة + نص (مو بدل بعض)
-            return self.send_text(c.thread_id, reply or M["help"])
+            return self.send_text(c.thread_id, reply or self.help_text(c))
         # ما بعد هنا: كل شي ثقيل (تحميل/ستوري/بروفايل/ذكاء) يروح للمسار الثقيل،
         # فالنقاط والأوامر السريعة (فوق) ما تنتظر خلف تحميل أبداً، حتى لنفس المستخدم.
         if typ == "ai":
@@ -1771,7 +1821,7 @@ class Bot:
         if typ == "choice":
             if not pend:
                 return self.send_text(c.thread_id, M["no_pending"])
-            return self.lane(c, "h", self.on_choice, c, intent["n"], pend)
+            return self.lane(c, "h", self.on_choice, c, intent["n"], pend, intent.get("count"))
         if typ in ("ig_media", "ig_share", "tt_video"):
             return self.lane(c, "h", self.start_video, c, intent)
         if typ in ("ig_story", "story_user"):
@@ -2013,7 +2063,7 @@ class Bot:
         return sent
 
     # ── الاختيارات
-    def on_choice(self, c, n, pend):
+    def on_choice(self, c, n, pend, count=None):
         if not pend:
             return self.send_text(c.thread_id, M["no_pending"])
         kind, d = pend["kind"], pend["data"]
@@ -2048,12 +2098,14 @@ class Bot:
             pend["exp"] = time.time() + self.ttl
             return self.tt_lists(c, d, "followers" if n == 1 else "following")
         if kind == "after_ig":
-            if n not in (1, 2, 3):
+            if n not in (1, 2, 3, 4):
                 return bad()
             pend["exp"] = time.time() + self.ttl
             if n == 3:
                 return self.start_stories(c, d["username"])
-            return self.ig_lists(c, d, "followers" if n == 1 else "following")
+            if n == 4:
+                return self.ig_unfollowers(c, d, count)
+            return self.ig_lists(c, d, "followers" if n == 1 else "following", count)
         return self.send_text(c.thread_id, M["no_pending"])
 
     # ── ستوريات
@@ -2161,7 +2213,7 @@ class Bot:
         if not rows:
             return self.send_text(c.thread_id, M["list_empty"])
         title = "👥 المتابعين" if kind == "followers" else "➡️ يتابعهم"
-        self.send_text(c.thread_id, render_list(f"{title} — @{d['username']}", rows))
+        self.send_text(c.thread_id, render_list(title, rows, who=d["username"]), limit=900)
         if self.eco:
             ok, cost, _ = self.eco.charge(c.uid, "list", ref=self._ref("ls", c))
             self.receipt(c, cost)
@@ -2196,22 +2248,28 @@ class Bot:
 
     def ig_list(self, pk, kind, limit):
         ep = "followers" if kind == "followers" else "following"
-        params = {"count": str(limit), "search_surface": "follow_list_page", "query": "",
-                  "enable_groups": "true", "rank_token": self.rank_token}
-        if kind == "following":
-            params["includes_hashtags"] = "false"
-        js = self.api(f"friendships/{pk}/{ep}/", params)
-        return [{"username": u.get("username"), "name": u.get("full_name") or "", "private": u.get("is_private")}
-                for u in (js.get("users") or []) if u.get("username")][:limit]
+        return [{"pk": u["pk"], "username": u["username"], "name": u["full_name"], "private": u.get("is_private")}
+                for u in self.fetch_follow(pk, ep, limit) if u.get("username")][:limit]
 
-    def ig_lists(self, c, d, kind):
+    def _list_count(self, count):
+        """العدد المطلوب: اللي حدده المستخدم، وإلا الافتراضي (كبير). دايماً ضمن السقف."""
+        default = int(self.cfg.get("list_default") or 150)
+        top = int(self.cfg.get("list_max") or 600)
+        return max(1, min(int(count) if count else default, top))
+
+    def _send_list(self, c, title, who, rows, total=None, note=""):
+        links = len(rows) <= int(self.cfg.get("list_links_max") or 10)
+        self.send_text(c.thread_id, render_list(title, rows, who=who, links=links, total=total, note=note), limit=900)
+
+    def ig_lists(self, c, d, kind, count=None):
         if d.get("private"):
             return self.send_text(c.thread_id, M["list_private"])
         if not self.can_pay(c, "list"):
             return
         self.send_text(c.thread_id, M["working"])
+        want = self._list_count(count)
         try:
-            rows = self.ig_list(d["pk"], kind, int(self.cfg["list_limit"]))
+            rows = self.ig_list(d["pk"], kind, want)
         except Exception as e:
             log.warning("قوائم انستا فشلت: %s", e)
             msg = M["list_private"] if (d.get("private") or is_private_err(e)) else explain_error(e)
@@ -2219,7 +2277,38 @@ class Bot:
         if not rows:
             return self.send_text(c.thread_id, M["list_private"] if d.get("private") else M["list_empty"])
         title = "👥 المتابعين" if kind == "followers" else "➡️ يتابعهم"
-        self.send_text(c.thread_id, render_list(f"{title} — @{d['username']}", rows))
+        more = "" if len(rows) < want else f"\nللمزيد حدّد عدد أكبر: {1 if kind == 'followers' else 2} {min(want * 2, int(self.cfg.get('list_max') or 600))}"
+        self._send_list(c, title, d["username"], rows, note=more)
+        if self.eco:
+            ok, cost, _ = self.eco.charge(c.uid, "list", ref=self._ref("ls", c))
+            self.receipt(c, cost)
+
+    def ig_unfollowers(self, c, d, count=None):
+        """اللي الحساب يتابعهم وهم ما يتابعونه."""
+        if d.get("private"):
+            return self.send_text(c.thread_id, M["list_private"])
+        if not self.can_pay(c, "list"):
+            return
+        self.send_text(c.thread_id, M["working"])
+        scan = int(self.cfg.get("list_scan_max") or 3000)
+        try:
+            fing = self.fetch_follow(d["pk"], "following", scan)
+            fers = self.fetch_follow(d["pk"], "followers", scan)
+        except Exception as e:
+            log.warning("قوائم انستا فشلت: %s", e)
+            return self.send_text(c.thread_id, M["list_private"] if is_private_err(e) else explain_error(e))
+        back = {u["pk"] for u in fers}
+        rows_all = [{"pk": u["pk"], "username": u["username"], "name": u["full_name"], "private": u.get("is_private")}
+                    for u in fing if u["pk"] not in back and u.get("username")]
+        if not rows_all:
+            return self.send_text(c.thread_id, "✅ كل اللي يتابعهم يتابعونه." if fing else M["list_empty"])
+        want = self._list_count(count)
+        rows = rows_all[:want]
+        partial = len(fing) >= scan or len(fers) >= scan
+        note = ("\n⚠️ الحساب كبير: النتيجة تقريبية (قرأت أول %d)." % scan) if partial else ""
+        if len(rows) < len(rows_all):
+            note += f"\nللمزيد حدّد عدد أكبر: 4 {min(want * 2, int(self.cfg.get('list_max') or 600))}"
+        self._send_list(c, "🚫 يتابعهم وما يتابعونه", d["username"], rows, total=len(rows_all), note=note)
         if self.eco:
             ok, cost, _ = self.eco.charge(c.uid, "list", ref=self._ref("ls", c))
             self.receipt(c, cost)

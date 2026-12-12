@@ -182,7 +182,7 @@ def _footer(d, height, brand, note=""):
     left = f"© {datetime.now().year} {mark}".strip()
     _text(d, (PAD + 10, y + 10), left, _font(22, True), MUTED, "lm")
     _text(d, (PAD + 10 + width(left, _font(22, True)) + 16, y + 10), "جميع الحقوق محفوظة", _font(20), DIM, "lm")
-    stamp = (note + "  ·  " if note else "") + datetime.now().strftime("%Y-%m-%d %H:%M")
+    stamp = note or ""                     # بدون وقت/تاريخ (طلب المالك)
     _text(d, (W - PAD - 10, y + 10), stamp, _font(20), DIM, "rm")
 
 

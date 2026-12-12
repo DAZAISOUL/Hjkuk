@@ -17,18 +17,9 @@ ITEM_NAMES = [
 ]
 
 K_BAL = {"نقاطي", "رصيدي", "رصيد", "نقاط", "حسابي", "بروفايلي"}
-K_DAILY = {"يومي", "راتب", "راتبي", "هدية", "يومية", "الراتب"}
 K_TOP = {"المتصدرين", "متصدرين", "توب", "ترتيب", "الترتيب", "المتصدر", "top"}
 K_SHOP = {"متجر", "المتجر", "اسعار", "الاسعار", "أسعار", "الأسعار", "اسعاري", "رتب", "الرتب", "مستويات", "المستويات"}
 K_QUEST = {"مهام", "المهام", "مهامي"}
-K_GIFT = {"تحويل", "اهدي", "أهدي", "هدية_لـ", "حول"}
-K_DUEL = {"تحدي", "تحدّي"}
-K_TITLE = {"لقبي", "عنواني"}
-K_INVITE = {"دعوة", "دعوتي", "رابطي"}
-K_REF = {"احالة", "إحالة", "إحاله"}
-K_ECON = {"اقتصاد", "الاقتصاد"}
-K_GRANT = {"منح", "اعطاء"}
-K_TAKE = {"خصم"}
 K_POINTS_HELP = {"نقاط_مساعدة", "اوامر_النقاط", "شرح_النقاط"}
 
 
@@ -85,16 +76,10 @@ class PointsUI:
             return None
         toks = t.split(" ")
         first = toks[0].lower()
-        groups = [(K_BAL, "bal"), (K_DAILY, "daily"), (K_TOP, "top"), (K_SHOP, "shop"), (K_QUEST, "quest"),
-                  (K_GIFT, "gift"), (K_DUEL, "duel"), (K_TITLE, "title"), (K_INVITE, "invite"), (K_REF, "ref"),
-                  (K_ECON, "econ"), (K_GRANT, "grant"), (K_TAKE, "take"), (K_POINTS_HELP, "phelp")]
+        groups = [(K_BAL, "bal"), (K_TOP, "top"), (K_SHOP, "shop"), (K_QUEST, "quest"), (K_POINTS_HELP, "phelp")]
         for kws, name in groups:
             if first in kws:
                 return name, toks[1:]
-        if t in ("قبول تحدي", "قبول التحدي", "قبلت التحدي", "اقبل التحدي"):
-            return "duel_yes", []
-        if t in ("رفض تحدي", "رفض التحدي", "ارفض التحدي"):
-            return "duel_no", []
         return None
 
     # ───────────── المدخل الرئيسي
@@ -131,14 +116,6 @@ class PointsUI:
 
 
 
-    def _target_amount(self, args):
-        user = amount = None
-        for a in args:
-            if a.startswith("@") or (re.fullmatch(r"[A-Za-z_.][\w.]*", a) and user is None):
-                user = a.lstrip("@")
-            elif a.isdigit():
-                amount = int(a)
-        return user, amount
 
 
 
@@ -181,8 +158,6 @@ class PointsUI:
                         "rows": rows})
         return "\n".join(lines)
 
-    def c_daily(self, pk, username, args, where):
-        return "ℹ️ ما في راتب يومي. مستواك يرتفع بتفاعلك بالكروب: رسائل، ردود، تصويت، مهام. اكتب «نقاطي» تشوف مستواك."
 
     def c_top(self, pk, username, args, where):
         period = "week"
@@ -242,40 +217,13 @@ class PointsUI:
                                  for q in qs]})
         return "\n".join(lines)
 
-    def _na(self, pk, username, args, where):
-        return "ℹ️ هذا الأمر ملغى: النقاط هسة مستويات ورتب (لحد 100) تجي من التفاعل بالكروب بس."
 
-    c_gift = c_duel = c_duel_yes = c_duel_no = c_title = c_invite = c_ref = _na
 
     def c_phelp(self, pk, username, args, where):
         return ("🎖 أوامر المستويات:\nنقاطي — مستواك ورتبتك\nتوب — المتصدرين\nرتب — سلّم الرتب والمستويات\n"
                 "مهام — مهام الأسبوع\n\nتتقدم بالتفاعل بالكروب (رسائل، ردود، تصويت، مهام). كل الخدمات مجانية.")
 
     # ───────────── أوامر المالك
-    def c_econ(self, pk, username, args, where):
-        if not self.is_owner(pk):
-            return None
-        d = self.eco.dashboard()
-        return (f"📊 الاقتصاد (آخر 7 أيام)\nالمعروض: {fmt_n(d['supply'])} نقطة عند {d['holders']} حساب\n"
-                f"المُنتَج: {fmt_n(d['minted7'])} | المحروق: {fmt_n(d['burned7'])} (تآكل {fmt_n(d['decayed7'])})\n"
-                f"النسبة: {d['ratio']} (الهدف 1.0)\nمضاعف الربح: ×{d['m_earn']} | مضاعف الأسعار: ×{d['m_price']}\n"
-                f"معدل التآكل اليومي: {d['decay'] * 100:.1f}%\nرفض شراء لعدم الرصيد: {d['deny_rate'] * 100:.0f}%\n"
-                f"تركّز أعلى 10: {d['top10_share'] * 100:.0f}%")
 
-    def _admin_amount(self, pk, args, sign):
-        if not self.is_owner(pk):
-            return None
-        user, amount = self._target_amount(args)
-        if not user or not amount:
-            return "الصيغة: منح @يوزر 100"
-        dst = self._find(user)
-        if not dst:
-            return f"ما أعرف @{user}"
-        n = self.eco.admin_grant(dst, sign * amount)
-        return f"✅ {'منحت' if sign > 0 else 'خصمت'} {abs(n)} نقطة {'لـ' if sign > 0 else 'من'} @{user}"
 
-    def c_grant(self, pk, username, args, where):
-        return self._admin_amount(pk, args, 1)
 
-    def c_take(self, pk, username, args, where):
-        return self._admin_amount(pk, args, -1)

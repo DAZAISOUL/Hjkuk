@@ -182,7 +182,7 @@ def main():
 
     # يومي مرتين
     out = say(bot, cl, "201", "ali", "يومي")
-    check("ما في راتب يومي" in joined(out), "daily disabled " + joined(out)[:50])
+    check("أحمله لك" in joined(out), "يومي ما عاد أمر: يرجع للمساعدة")
 
     # ذكاء اصطناعي بالدايركت
     bot.ai = FakeAI(["بغداد"])
@@ -207,10 +207,8 @@ def main():
 
     # المالك مجاني + أوامر المالك
     join(cl, "900")
-    out = say(bot, cl, "900", "v6il9v", "اقتصاد")
-    check("الاقتصاد" in joined(out), "owner dashboard")
     out = say(bot, cl, "201", "ali", "اقتصاد")
-    check("الاقتصاد" not in joined(out), "non-owner no dashboard")
+    check("الاقتصاد" not in joined(out), "no dashboard command anymore")
 
     # كروب: رسالة جودة تكسب، وأمر نقاط بالكروب
     eco.ensure("202", "bob")
@@ -230,7 +228,7 @@ def main():
 
     # التحدي/التحويل ملغيين (نظام مستويات)
     out = say(bot, cl, "201", "ali", "تحدي @bob 50")
-    check("ملغى" in joined(out), "duel disabled " + joined(out)[:60])
+    check("أحمله لك" in joined(out), "تحدي ما عاد أمر")
     check(eco.ledger_ok(), "ledger ok at end")
 
     # وضع dm: بدون كروبات | وضع groups: الدايركت ما ينعالج

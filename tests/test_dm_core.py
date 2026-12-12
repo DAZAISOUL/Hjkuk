@@ -644,7 +644,8 @@ HTTP.tikwm = {"followers": {"code": 0, "data": {"followers": [{"unique_id": "f1"
               "following": {"code": 0, "data": {"followings": [{"unique_id": "g1", "nickname": "G"}], "hasMore": False}}}
 s = say(b, cl, 222, "alice", "1")
 tx = texts(s)
-check("tikwm متابعين", "@f1 — Fan One" in tx and "@f2" in tx, tx)
+plain = tx.replace("\u200e", "").replace("\u2068", "").replace("\u2069", "")
+check("tikwm متابعين", "@f1 — Fan One" in plain and "@f2" in plain, tx)
 s = say(b, cl, 222, "alice", "2")
 check("متابعة مقيّدة ← رسالة تقييد", "مقيدة" in texts(s) and "@g1" not in texts(s), texts(s))
 
@@ -737,7 +738,7 @@ for e in ("اسم المستخدم: carol", "المعرف: 444", "الاسم: Ca
 check("ig_render ما يعرض الايميل/الهاتف", "c@x.com" not in tx and "+1" not in tx)
 s = say(b, cl, 222, "alice", "1")
 tx = texts(s)
-check("ig متابعين محدود بـ30", "عرض 30" in tx and "@fan29" in tx and "@fan30" not in tx, tx[:200])
+check("ig متابعين: كل الموجود (حتى 150)", "(50)" in tx and "@fan49" in tx and "instagram.com" not in tx, tx[:200])
 s = say(b, cl, 222, "alice", "2")
 check("ig يتابعهم", "@idol0" in texts(s) and "@idol2" in texts(s), texts(s))
 s = say(b, cl, 222, "alice", "3")
@@ -845,7 +846,7 @@ for i in range(22):
 check("أول 20 طلب تمر", sent_ok == 20, str(sent_ok))
 check("بعد 20 طلب ← تهدئة", any(v in texts(last) for v in bot.M.variants("rate")), texts(last))
 last = say(b, cl, 555, "zed", "hi")
-check("المساعدة لا تتأثر بالحد", "هلا بيك" in texts(last), texts(last))
+check("المساعدة لا تتأثر بالحد", "أحمله لك" in texts(last), texts(last))
 KEEP_RATE[0] = False
 
 # ═════════════ 9) poll_once + المراقبة الزمنية + الطلبات المعلّقة ═════════════
@@ -865,7 +866,7 @@ W.inbox = [mk_thread(222, "alice", [new1, mine, old]),
            mk_thread(900, "grp", [mk_item(900, text="hi", ts=base_ts + 7)], tid="3402823668417109999", is_group=True)]
 cl.sent.clear()
 b.poll_once()
-check("poll: رد على الجديد فقط", texts(cl.sent).count("هلا بيك") == 1, texts(cl.sent))
+check("poll: رد على الجديد فقط", texts(cl.sent).count("أحمله لك") == 1, texts(cl.sent))
 cl.sent.clear()
 b.poll_once()
 check("poll: ما يعيد معالجة نفس الرسالة", cl.sent == [], str(cl.sent))
@@ -1077,7 +1078,7 @@ set_follower(333, "bob", "separate")
 b2.follow_cache.clear()
 W.users["ownernew"]["username"] = "ownernew"
 s = say(b2, cl, 333, "bob", "hi")
-check("بعد التغيير المتابع الصحيح يمر", "هلا بيك" in texts(s), texts(s))
+check("بعد التغيير المتابع الصحيح يمر", "أحمله لك" in texts(s), texts(s))
 
 # ═════════════ ملخص ═════════════
 print()

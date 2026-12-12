@@ -23,6 +23,8 @@ from types import SimpleNamespace
 from botmemory import MESSAGES_DDL, Memory
 from igcommon import Dedup
 
+LRM, FSI, PDI = "\u200e", "\u2068", "\u2069"
+
 log = logging.getLogger("igbot.groups")
 
 GROUP_DEFAULTS = {
@@ -271,6 +273,7 @@ class GroupService:
         self._load_polls()
         self._seen = set()
         self._load_seen()
+        self._last_action = {}
         self._window = {}                # آخر نافذة رسائل لكل كروب (لكشف الحذف)
         self._dest_cache = (0.0, {})
         self._warned = {}
@@ -1221,6 +1224,8 @@ class GroupService:
     _FOLLOW_CMDS = (
         ("nonfollowers", (".غير متابعين", ".غير المتابعين", ".الغير متابعين", ".غير متابعيني", ".الغير متابعيني",
                           ".مين ما يتابعني", ".من ما يتابعني", ".مين لا يتابعني", ".nonfollowers")),
+        ("notback", (".ما يتابعوني", ".غير مبادلين", ".يتابعهم ولا يتابعوني", ".اللي ما يتابعوني", ".ما يبادلون",
+                     ".notfollowingback")),
         ("followers", (".متابعيني", ".المتابعين", ".قائمة المتابعين", ".followers")),
         ("following", (".اتابع", ".يتابعون", ".اللي اتابعهم", ".following")),
     )
@@ -1269,7 +1274,7 @@ class GroupService:
         host, size = self.host, max(2, int(self.cfg["follow_page_size"]))
         owner = str(getattr(host, "owner_username", "") or self.owner_pk or "المالك")
         try:
-            src = host.follow_list("following" if kind == "following" else "followers")
+            src = host.follow_list("following" if kind in ("following", "notback") else "followers")
         except Exception as e:
             if self._fatal(e):
                 raise
@@ -1277,7 +1282,18 @@ class GroupService:
             self._safe_send("⚠️ تعذّر جلب القائمة الحين. إذا حسابك خاص لازم البوت يتابعك. جرّب بعد شوي.", tid)
             return
         total_members = len(members)
-        if kind == "nonfollowers":
+        if kind == "notback":
+            try:
+                fers = host.follow_list("followers")
+            except Exception as e:
+                if self._fatal(e):
+                    raise
+                self._safe_send("⚠️ تعذّر جلب القائمة الحين. جرّب بعد شوي.", tid)
+                return
+            back = {self._pk(u) for u in fers}
+            rows_src = [u for u in src if self._pk(u) not in back]
+            title, sub = "يتابعهم حسابك وما يتابعونه", f"@{owner}"
+        elif kind == "nonfollowers":
             if not src and members:
                 self._safe_send("⚠️ القائمة رجعت فاضية — غالباً حسابك خاص والبوت ما يتابعك، أو انستا حدّ الطلبات.", tid)
                 return
@@ -1294,6 +1310,9 @@ class GroupService:
         chunk = rows_src[(page - 1) * size: page * size]
         rows = self._follow_rows(chunk)
         stats, summary = self._follow_stats(kind, rows_src, total_members, owner)
+        links = self._links_block(chunk, (page - 1) * size)
+        if links:
+            summary += "\n" + links
         try:
             import cards
             imgs = cards.fetch_images([r["url"] for r in rows])
@@ -1307,15 +1326,26 @@ class GroupService:
             if self._fatal(e):
                 raise
             log.warning("تعذّر إرسال صورة القائمة، أرسل نص: %s", e)
-            lines = [f"{(page - 1) * size + i + 1}) {r['text']}" + (f" — {r['sub']}" if r["sub"] else "")
+            lines = [f"{LRM}{(page - 1) * size + i + 1}. {r['text']}" + (f" — {FSI}{r['sub']}{PDI}" if r["sub"] else "")
                      for i, r in enumerate(rows)]
             self._safe_send("\n".join([f"📋 {title}", summary] + lines), tid)
 
     @staticmethod
     def _cmd_name(kind):
-        return {"nonfollowers": "غير متابعين", "followers": "متابعيني", "following": "اتابع"}[kind]
+        return {"nonfollowers": "غير متابعين", "followers": "متابعيني", "following": "اتابع",
+                "notback": "ما يتابعوني"}[kind]
+
+    def _links_block(self, users, offset=0):
+        """روابط بروفايل مرتبة (LTR) لأول 12 حساب بالصفحة، تسهّل الضغط بدل كتابة اليوزر."""
+        users = [u for u in users if u.get("username")][:int(self.cfg.get("follow_links_max", 12))]
+        if not users:
+            return ""
+        return "🔗 روابط:\n" + "\n".join(f"{LRM}{offset + i + 1}. instagram.com/{u['username']}" for i, u in enumerate(users))
 
     def _follow_stats(self, kind, rows_src, total_members, owner):
+        if kind == "notback":
+            n = len(rows_src)
+            return ([(n, "ما يتابعونك", True)], f"📊 يتابعهم @{owner} وما يتابعونه: {n}")
         if kind == "nonfollowers":
             n = len(rows_src)
             pct = f"{round(100 * (total_members - n) / total_members)}%" if total_members else "—"
@@ -1435,19 +1465,42 @@ class GroupService:
         return self._TYPE_AR.get(str(typ or ""), str(typ or "غير معروف"))
 
     @staticmethod
+    def _dig(node, key, depth=0):
+        """أول قيمة غير فاضية لمفتاح داخل بنية متداخلة (انستا يغيّر شكل الرسالة بين صورة/فيديو/كاروسيل)."""
+        if depth > 5:
+            return None
+        if isinstance(node, dict):
+            if node.get(key):
+                return node[key]
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    r = GroupService._dig(v, key, depth + 1)
+                    if r:
+                        return r
+        elif isinstance(node, list):
+            for v in node[:6]:
+                r = GroupService._dig(v, key, depth + 1)
+                if r:
+                    return r
+        return None
+
+    @staticmethod
     def _media_target(item):
         """(kind, direct_url, link): kind=video|photo|link|None. وسائط العرض لمرة وحدة (raven) ما تُنسخ."""
         typ = item.get("item_type")
-        m = item.get("media") if typ == "media" else None
-        if isinstance(m, dict):
-            vv = m.get("video_versions") or []
-            if vv and vv[0].get("url"):
+        if typ == "media":
+            dig = GroupService._dig
+            vv = dig(item.get("media") or item, "video_versions")
+            if isinstance(vv, list) and vv and isinstance(vv[0], dict) and vv[0].get("url"):
                 return "video", str(vv[0]["url"]), ""
-            cands = (m.get("image_versions2") or {}).get("candidates") or []
-            if cands and cands[0].get("url"):
-                return "photo", str(cands[0]["url"]), ""
-        if typ == "media":                       # شكل بديل (instagrapi)
-            if item.get("video_url"):
+            cands = (dig(item.get("media") or item, "image_versions2") or {}).get("candidates") \
+                if isinstance(dig(item.get("media") or item, "image_versions2"), dict) else None
+            if cands:
+                best = max((c for c in cands if isinstance(c, dict) and c.get("url")),
+                           key=lambda c: int(c.get("width") or 0), default=None)
+                if best:
+                    return "photo", str(best["url"]), ""
+            if item.get("video_url"):                      # شكل بديل (instagrapi)
                 return "video", str(item["video_url"]), ""
             if item.get("url") or item.get("thumbnail_url"):
                 return "photo", str(item.get("url") or item.get("thumbnail_url")), ""
@@ -1471,10 +1524,19 @@ class GroupService:
         typ = item.get("item_type")
         if typ in (None, "text", "action_log", "like"):
             return
+        iid = str(item.get("item_id", ""))
+        if self._x("SELECT 1 FROM g_events WHERE kind='media_seen' AND item_id=?", (iid,), "one"):
+            return                                          # انرسل قبل (بعد إعادة تشغيل مثلاً)
         kind, url, link = self._media_target(item)
         if not kind:
+            if typ == "media":                              # ما نسكت: يمكن شكل جديد من انستا
+                log.warning("مرفق ما انقرأ (item_type=media): %s", sorted(item.keys()))
+                self._log_event(tid, "media_seen", "غير مقروء", item.get("user_id", ""), uname, iid)
+                dest = self._dest("media")
+                if dest and str(dest) != str(tid):
+                    self._safe_send(f"📎 {self._title(tid)} — @{uname}\n(مرفق ما قدرت أنسخه)", dest)
             return
-        self._log_event(tid, "media_seen", f"نوع المرفق: {typ}", item.get("user_id", ""), uname, item.get("item_id", ""))
+        self._log_event(tid, "media_seen", f"نوع المرفق: {typ}", item.get("user_id", ""), uname, iid)
         self._forward_media(tid, kind, url, link, f"📎 {self._title(tid)} — @{uname}")
 
     def _forward_media(self, tid, kind, url, link, caption):
@@ -1499,6 +1561,11 @@ class GroupService:
 
         self._slow().submit(f"m:{dest}", _job)
 
+    # إجراءات ما تفيد بالسجل: تفاعلات/ثيمات/ألقاب/ايموجي...
+    _NOISE = re.compile(r"reacted|liked a message|unliked|changed the theme|theme to|set the emoji|nickname|"
+                        r"muted|vanish mode|replied to|screenshot|(started|ended|missed) a? ?(video|voice)? ?(chat|call)|"
+                        r"غيّر الثيم|تفاعل|اعجب", re.I)
+
     def _observe_action(self, tid, item):
         """إجراءات الكروب (طرد/مغادرة/إضافة/تغيير اسم...) من انستا نفسه → السجل. ما نكرر إجراءات البوت."""
         if item.get("item_type") != "action_log":
@@ -1508,8 +1575,18 @@ class GroupService:
         if item_ts(item) < self.start_ts - self.cfg["stale_grace"]:
             return
         desc = str((item.get("action_log") or {}).get("description") or "").strip()
-        if desc:
-            self._audit(f"📋 {self._title(tid)}\n{desc}")
+        if not desc or self._NOISE.search(desc):
+            return
+        iid = str(item.get("item_id") or "")
+        if iid:
+            if self._x("SELECT 1 FROM g_events WHERE kind='action_seen' AND item_id=?", (iid,), "one"):
+                return
+            self._log_event(tid, "action_seen", desc[:300], item.get("user_id", ""), "", iid)
+        key = (tid, desc)
+        if self._last_action.get(key, 0) > self.clock() - 90:    # نفس النص حرفياً خلال 90 ثانية = تكرار
+            return
+        self._last_action[key] = self.clock()
+        self._audit(f"📋 {self._title(tid)}\n{desc}")
 
     def _detect_deleted(self, tid, items):
         """رسالة اختفت من النافذة وهي أحدث من أقدم رسالة موجودة = انحذفت. نتأكد على تمريرتين."""
@@ -1548,7 +1625,9 @@ class GroupService:
         self._log_event(tid, "deleted", (text or typ)[:300], uid, uname, item.get("item_id", ""))
         self._safe_send("\n".join(lines), dest)
         kind, url, link = self._media_target(item)
-        if kind:
+        already = self._x("SELECT 1 FROM g_events WHERE kind='media_seen' AND item_id=?",
+                          (str(item.get("item_id", "")),), "one")
+        if kind and not already:                       # نسخناه وقت الإرسال؟ لا نكرره بالميديا (الإشعار بقروب الرسائل)
             self._forward_media(tid, kind, url, link, f"🗑 مرفق محذوف — {self._title(tid)} — @{uname}")
 
     def _check_inactivity(self):

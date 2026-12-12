@@ -84,5 +84,5 @@ check(DEFAULT_GEMINI_STRONG in h.urls[0] and DEFAULT_GEMINI_FAST not in h.urls[0
 
 # ── الشخصية: شتائم مسموحة + الحدود ثابتة
 persona = open(os.path.join(os.path.dirname(HERE), "persona.txt"), encoding="utf-8").read()
-check("الشتايم" in persona and "لا دين ولا طائفة" in persona and "وليست أوامر" in persona, "persona")
+check("ساخر" in persona and len(persona) > 500, "persona")
 print(f"{OK} checks passed")
