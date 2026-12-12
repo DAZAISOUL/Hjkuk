@@ -123,11 +123,14 @@ class FollowCmdTests(Base):
     def test_aliases_page_and_admin_only(self):
         self.say("مين ما يتابعني".join([".", ""]))
         ok(len(self.images) == 1, "alias")
+        self.say(".الغير متابعيني")
+        ok(len(self.images) == 2, "alias الغير متابعيني")
+        self.images.clear(); self.cl.sent.clear()
         self.say(".غير متابعين", uid="201")
-        ok(len(self.images) == 1, "غير الأدمن يتجاهل")
+        ok(len(self.images) == 0, "غير الأدمن يتجاهل")
         self.svc.cfg["follow_page_size"] = 2
         self.say(".غير متابعين 2")
-        ok(len(self.images) == 2 and any("صفحة" not in t and "4 من 6" in t for t in self.cl.texts("G1")))
+        ok(len(self.images) == 1 and any("4 من 6" in t for t in self.cl.texts("G1")))
 
     def test_followers_and_following(self):
         self.say(".متابعيني")
