@@ -289,7 +289,7 @@ M = VarDict({
              "📷 انستا + يوزر ← معلومات حساب انستا (مثال: انستا v6il9v)\n"
              "✍️ أو ارسل اليوزر لحاله وأسألك شنو تريد\n"
              "🤖 اسأل + سؤالك ← جواب ذكي\n"
-             "💰 نقاطي | يومي | متجر | توب | مهام | تحدي | تحويل"),
+             "🎖 نقاطي | توب | رتب | مهام   (مستويات 1-100 من التفاعل بالكروب)"),
     "follow": ("⚠️ لازم تتابع الحسابات التالية أول عشان تستخدم البوت:\n"
                "{links}\n"
                "بعد ما تتابع ارسل كلمة: تم"),
@@ -325,7 +325,7 @@ M = VarDict({
     "list_private": "🔒 الحساب خاص وما أقدر أشوف قوائمه.",
     "no_funds": ("💸 رصيدك ما يكفي — المطلوب {cost} نقطة ورصيدك {bal}.\n"
                  "اكتب «يومي» تاخذ راتبك، أو «مهام» تشوف كيف تجمع نقاط."),
-    "welcome_pts": "🎁 هلا فيك! هديتك الترحيبية {n} نقطة.\nاكتب «نقاطي» تشوف رصيدك، و«متجر» تشوف الأسعار، و«يومي» راتبك اليومي.",
+    "welcome_pts": "🎁 هلا فيك! هديتك الترحيبية {n} نقطة.\nاكتب «نقاطي» تشوف مستواك، و«رتب» تشوف سلّم الرتب.",
     "receipt": "💰 خُصم {cost} نقطة — رصيدك {bal}",
     "ai_off": "🤖 خاصية الذكاء الاصطناعي مو مفعّلة حالياً.",
     "ai_fail": ["🤖 ما قدرت أجاوب هسه، جرب بعد شوي.", "🤖 تعبت شوي وما طلع لي جواب، جرب مرة ثانية.", "🤖 الجواب ما وصل هسه، جرب بعد لحظات."],
@@ -1835,7 +1835,8 @@ class Bot:
     def price_tag(self, c, item, qty=1):
         if not self.eco or self.eco.is_free(c.uid):
             return ""
-        return f" — {self.eco.price(item_key(item) if isinstance(item, dict) else item, c.uid, qty)}💰"
+        cost = self.eco.price(item_key(item) if isinstance(item, dict) else item, c.uid, qty)
+        return f" — {cost}💰" if cost else ""
 
     def receipt(self, c, cost):
         if self.eco and cost > 0:
@@ -1945,7 +1946,8 @@ class Bot:
         lines = [f"📸 {plan['title']} — {len(items)}", ""]
         for i, it in enumerate(items, 1):
             lines.append(f"{emoji_num(i)} {it['label']}")
-        if items and items[0].get("story") and self.eco and not self.eco.is_free(c.uid):
+        if items and items[0].get("story") and self.eco and not self.eco.is_free(c.uid) \
+                and self.eco.price("story", c.uid):
             n = min(len(items), int(self.cfg["story_max"]))
             lines.insert(1, f"💰 الواحدة {self.eco.price('story', c.uid)} — الكل ({n}) {self.eco.price('story', c.uid, n)}")
         lines += [f"{emoji_num(0)} الكل (أول {self.cfg['story_max']})", "", "ارسل الرقم فقط"]

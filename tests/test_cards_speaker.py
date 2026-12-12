@@ -68,10 +68,12 @@ class SpecTests(unittest.TestCase):
         self.ui = PointsUI(self.eco, brand="@b")
 
     def test_specs(self):
-        for cmd, kind in (("نقاطي", "stat"), ("يومي", "stat"), ("متجر", "stat"), ("مهام", "stat")):
+        for cmd, kind in (("نقاطي", "stat"), ("رتب", "stat"), ("مهام", "stat")):
             out, spec = self.ui.handle_ex("501", "ali", cmd, "dm")
             ok(out and spec and spec["kind"] == kind and spec["title"], (cmd, spec))
             cards.stat_card(spec["title"], "", spec.get("stats", ()), spec.get("rows", ()), brand="@b")
+        self.eco.admin_grant("501", 5)
+        self.eco._mint("501", "chat", 30, ref="t1")
         out, spec = self.ui.handle_ex("501", "ali", "توب", "dm")
         ok(spec and spec["kind"] == "list" and spec["rows"][0]["pk"] == "501", spec)
         cards.list_card(spec["title"], spec["subtitle"], [{k: v for k, v in r.items() if k != "pk"} for r in spec["rows"]])
@@ -90,15 +92,15 @@ class GroupTests(tf.Base):
 
     def test_points_card_then_text(self):
         self.say("اوليفر نقاطي", uid="201")
-        ok(len(self.sent) == 1 and self.sent[0][1]["title"] == "رصيدك" and self.sent[0][2] == "201", self.sent)
-        ok(any("رصيدك" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
+        ok(len(self.sent) == 1 and self.sent[0][1]["title"] == "مستواك" and self.sent[0][2] == "201", self.sent)
+        ok(any("مستواك" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
 
     def test_card_failure_keeps_text(self):
         def boom(*a, **k):
             raise ValueError("x")
         self.host.send_spec_card = boom
-        self.say("اوليفر يومي", uid="202")
-        ok(any("راتبك" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
+        self.say("اوليفر نقاطي", uid="202")
+        ok(any("مستواك" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
 
     def test_speaker_block_separates_people(self):
         self.say("انا احب الشاي", uid="201")

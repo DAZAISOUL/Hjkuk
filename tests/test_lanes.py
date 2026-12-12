@@ -154,7 +154,7 @@ t0 = time.time()
 say(bot, cl, "نقاطي")
 check(bot.executor.wait_idle(3), "المسار السريع فاضي")
 reply = [t for _, t in cl.dm[mark:]]
-check(any("رصيدك" in t for t in reply), "ردّ النقاط وصل والتحميل لسا محجوب: %r" % (reply,))
+check(any("مستواك" in t for t in reply), "ردّ النقاط وصل والتحميل لسا محجوب: %r" % (reply,))
 check(time.time() - t0 < 2.0, "ردّ النقاط سريع (%.2fs)" % (time.time() - t0))
 check(not GATE.is_set() and bot.heavy.busy("h:201"), "التحميل لسا ما خلص وقت ردّ النقاط")
 

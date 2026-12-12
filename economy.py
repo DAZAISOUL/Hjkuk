@@ -22,39 +22,47 @@ from datetime import datetime, timezone
 
 log = logging.getLogger("igbot.eco")
 
+LEVEL_MAX = 100
+
+
+def xp_for_level(level, k=12.0, power=1.6):
+    """إجمالي نقاط التفاعل المطلوبة للوصول لمستوى معيّن (المستوى 1 = 0)."""
+    return int(round(k * (max(1, min(LEVEL_MAX, int(level))) - 1) ** power))
+
+
+# رتب حسب المستوى: (أول مستوى، الاسم، الايموجي)
+LEVEL_RANKS = [(1, "مبتدئ", "🌱"), (10, "برونز", "🥉"), (20, "فضة", "🥈"), (35, "ذهب", "🥇"),
+               (50, "بلاتين", "🔷"), (70, "ماسي", "💎"), (90, "أسطوري", "👑"), (100, "ملك الكروب", "🏆")]
+
 ECO_DEFAULTS = {
     "enabled": True,
     "tz_offset": 10800,                 # بغداد UTC+3
     "free_pks": [],                     # معفيين من الدفع (المالك يضاف تلقائياً)
-    "welcome": 100,
+    "welcome": 0,                       # نظام مستويات: ما في رصيد ابتدائي
     "checkin_base": 30, "checkin_step": 5, "checkin_step_max": 9, "streak_week_bonus": 50,
     "chat_pts": 2, "chat_cap": 60, "chat_cooldown": 45, "chat_min_chars": 15, "chat_min_words": 4,
     "reply_pts": 2, "reply_cap": 20, "reply_pair_cap": 3,
     "vote_pts": 8, "vote_cap_n": 5, "vote_align_pts": 4,
     "prices": {
-        "video_sd": 10, "video_hd": 16, "video_fhd": 24, "photo": 6, "story": 8,
-        "ig_info": 12, "tt_info": 15, "list": 25, "ai_dm": 0, "ai_group": 0, "summary": 25,
+        "video_sd": 0, "video_hd": 0, "video_fhd": 0, "photo": 0, "story": 0,
+        "ig_info": 0, "tt_info": 0, "list": 0, "ai_dm": 0, "ai_group": 0, "summary": 0,
     },
     "story_cap": 40,                    # أقصى سعر للستوريات بالطلب الواحد (قبل المضاعف)
     "gift_tax": 0.10, "gift_min": 10, "gift_daily_cap": 300, "gift_min_score": 250,
     "duel_fee": 0.10, "duel_min": 20, "duel_max": 500, "duel_hours": 24,
     "duel_offer_minutes": 15, "duel_min_score": 250, "duel_min_win_score": 30,
     "title_first": 250, "title_change": 80, "title_min_score": 1500, "title_max_len": 20,
-    "hoard_cap": 1200,
+    "hoard_cap": 10 ** 9,               # النقاط مستوى مو عملة: ما تتآكل
     "weekly_prizes": [200, 120, 80], "weekly_prize_min_score": 150,
     "quests": [
-        {"id": "active", "name": "نشيط الأسبوع", "kind": "checkin", "need": 5, "reward": 60},
         {"id": "talker", "name": "متكلم الأسبوع", "kind": "chat", "need": 100, "reward": 60},
         {"id": "judge", "name": "قاضي الكروب", "kind": "vote", "need": 10, "reward": 50},
         {"id": "popular", "name": "محبوب الكروب", "kind": "reply", "need": 15, "reward": 40},
     ],
     "referral_referrer": 80, "referral_referee": 50, "referral_days": 3, "referral_month_cap": 5,
-    "ranks": [
-        [0, "برونز", "🥉", 0.00], [1500, "فضة", "🥈", 0.03], [6000, "ذهب", "🥇", 0.06],
-        [18000, "ماسي", "💎", 0.10], [50000, "أسطوري", "👑", 0.15],
-    ],
+    "ranks": [[xp_for_level(lv), name, emoji, 0.0] for lv, name, emoji in LEVEL_RANKS],
     "ctl": {"window": 7, "k": 200, "band": 0.05, "gain": 0.6, "max_step": 0.06,
-            "earn_min": 0.6, "earn_max": 1.4, "price_min": 0.8, "price_max": 1.6,
+            "earn_min": 1.0, "earn_max": 1.0, "price_min": 0.8, "price_max": 1.6,
             "decay_max": 0.05, "decay_step": 0.004, "deny_hi": 0.30},
 }
 
@@ -75,6 +83,21 @@ def _merge(base, over):
         else:
             out[k] = v
     return out
+
+
+# الوضع القديم (عملة: رصيد/أسعار/تآكل/سوق) — للاختبارات أو لو رجعت له: Economy(db, cfg=LEGACY_CURRENCY_CFG)
+LEGACY_CURRENCY_CFG = {
+    "welcome": 100, "hoard_cap": 1200,
+    "prices": {"video_sd": 10, "video_hd": 16, "video_fhd": 24, "photo": 6, "story": 8, "ig_info": 12,
+               "tt_info": 15, "list": 25, "summary": 25},
+    "ranks": [[0, "برونز", "🥉", 0.00], [1500, "فضة", "🥈", 0.03], [6000, "ذهب", "🥇", 0.06],
+              [18000, "ماسي", "💎", 0.10], [50000, "أسطوري", "👑", 0.15]],
+    "ctl": {"earn_min": 0.6, "earn_max": 1.4},
+    "quests": [{"id": "active", "name": "نشيط الأسبوع", "kind": "checkin", "need": 5, "reward": 60},
+               {"id": "talker", "name": "متكلم الأسبوع", "kind": "chat", "need": 100, "reward": 60},
+               {"id": "judge", "name": "قاضي الكروب", "kind": "vote", "need": 10, "reward": 50},
+               {"id": "popular", "name": "محبوب الكروب", "kind": "reply", "need": 15, "reward": 40}],
+}
 
 
 class Economy:
@@ -183,6 +206,7 @@ class Economy:
                 return None
             d = dict(zip(self._COLS, tuple(r)))
             d["rank"] = self.rank_of(d["score"])
+            d["level"] = self.level_of(d["score"])
             d["week_score"] = self._score_sum(str(pk), week=self.week_of(self._day()))
             return d
 
@@ -196,6 +220,19 @@ class Economy:
 
     def add_free(self, pk):
         self.free.add(str(pk))
+
+    def level_of(self, score):
+        """المستوى 1..100 من مجموع نقاط التفاعل."""
+        score = max(0, int(score))
+        lv = 1
+        while lv < LEVEL_MAX and score >= xp_for_level(lv + 1):
+            lv += 1
+        cur = xp_for_level(lv)
+        if lv >= LEVEL_MAX:
+            return {"level": lv, "max": True, "into": score - cur, "need": 0, "next_at": None, "progress": 1.0}
+        nxt = xp_for_level(lv + 1)
+        return {"level": lv, "max": False, "into": score - cur, "need": nxt - cur, "next_at": nxt,
+                "progress": (score - cur) / max(1, nxt - cur)}
 
     def rank_of(self, score):
         ranks = self.cfg["ranks"]
@@ -264,9 +301,22 @@ class Economy:
         amount = int(amount)
         if amount <= 0:
             return 0
+        before = self._score_of(pk) if kind in SCORE_KINDS else None
         ok = self._post(pk, kind, amount, ref, score=amount if score is None else score, flow="mint") \
             if kind in SCORE_KINDS else self._post(pk, kind, amount, ref, score=0, flow="mint")
+        if ok and before is not None:
+            try:
+                a, b = self.level_of(before), self.level_of(before + amount)
+                if b["level"] > a["level"]:
+                    rk = self.rank_of(before + amount)
+                    self.notice(pk, f"🎉 مبروك! وصلت المستوى {b['level']} — {rk['emoji']} {rk['name']}")
+            except Exception:
+                pass
         return amount if ok else 0
+
+    def _score_of(self, pk):
+        r = self.db.execute("SELECT score FROM eco_accounts WHERE pk=?", (str(pk),)).fetchone()
+        return int(r[0]) if r else 0
 
     def _count_today(self, pk, kind):
         r = self.db.execute("SELECT COALESCE(SUM(delta),0), COUNT(*) FROM eco_ledger WHERE pk=? AND kind=? AND day=?",
@@ -731,7 +781,7 @@ class Economy:
             for pk, s in rows:
                 a = self.db.execute("SELECT username,title,score FROM eco_accounts WHERE pk=?", (pk,)).fetchone()
                 out.append({"pk": pk, "username": a[0] or "", "title": a[1] or "", "score": int(s),
-                            "rank": self.rank_of(int(a[2]))})
+                            "rank": self.rank_of(int(a[2])), "level": self.level_of(int(a[2]))["level"]})
             return out
 
     def my_place(self, pk, period="week"):

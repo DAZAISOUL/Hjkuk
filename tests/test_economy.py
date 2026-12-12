@@ -31,8 +31,10 @@ class Clock:
 
 
 def mk(cfg=None, owner=(), ctl=False):
+    from economy import LEGACY_CURRENCY_CFG, _merge
+    cfg = _merge(LEGACY_CURRENCY_CFG, cfg)
     if not ctl:
-        cfg = dict(cfg or {}); cfg["ctl"] = {"band": 1e9}
+        cfg["ctl"] = dict(cfg.get("ctl") or {}, band=1e9)
     db = sqlite3.connect(":memory:", check_same_thread=False)
     clk = Clock()
     return Economy(db, clock=clk, cfg=cfg, owner_pks=owner), clk

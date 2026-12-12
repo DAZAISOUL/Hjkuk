@@ -4,6 +4,8 @@
 import re
 import threading
 
+from economy import LEVEL_RANKS, xp_for_level
+
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 INVISIBLE = re.compile("[​-‏‪-‮⁦-⁩﻿]")
 
@@ -17,7 +19,7 @@ ITEM_NAMES = [
 K_BAL = {"نقاطي", "رصيدي", "رصيد", "نقاط", "حسابي", "بروفايلي"}
 K_DAILY = {"يومي", "راتب", "راتبي", "هدية", "يومية", "الراتب"}
 K_TOP = {"المتصدرين", "متصدرين", "توب", "ترتيب", "الترتيب", "المتصدر", "top"}
-K_SHOP = {"متجر", "المتجر", "اسعار", "الاسعار", "أسعار", "الأسعار", "اسعاري"}
+K_SHOP = {"متجر", "المتجر", "اسعار", "الاسعار", "أسعار", "الأسعار", "اسعاري", "رتب", "الرتب", "مستويات", "المستويات"}
 K_QUEST = {"مهام", "المهام", "مهامي"}
 K_GIFT = {"تحويل", "اهدي", "أهدي", "هدية_لـ", "حول"}
 K_DUEL = {"تحدي", "تحدّي"}
@@ -124,108 +126,10 @@ class PointsUI:
         return fn(pk, username, args, where)
 
     # ───────────── الأوامر
-    def c_bal(self, pk, username, args, where):
-        a = self.eco.account(pk)
-        r = a["rank"]
-        free = " (معفي من الدفع 👑)" if self.eco.is_free(pk) else ""
-        lines = [f"💰 رصيدك: {fmt_n(a['balance'])} نقطة{free}",
-                 f"{r['emoji']} رتبتك: {r['name']}" + (f" (خصم {int(r['discount'] * 100)}% على الخدمات)" if r["discount"] else "")]
-        if r["next_at"]:
-            lines.append(f"⬆️ باقي {fmt_n(r['next_at'] - a['score'])} نشاط لرتبة {r['next_name']}")
-        lines.append(f"🔥 سلسلة اليومي: {a['streak']} يوم (أفضل: {a['best_streak']})")
-        place, sc = self.eco.my_place(pk, "week")
-        lines.append(f"🏁 هذا الأسبوع: {fmt_n(a['week_score'])} نشاط" + (f" — المركز {place}" if place else ""))
-        if a["title"]:
-            lines.append(f"🏷 لقبك: {a['title']}")
-        lines.append("\nاكتب: يومي | متجر | مهام | توب")
-        rows = []
-        if r["next_at"]:
-            tot = max(1, r["next_at"])
-            rows.append({"text": f"التقدم لرتبة {r['next_name']}", "value": f"{fmt_n(a['score'])}/{fmt_n(r['next_at'])}",
-                         "progress": a["score"] / tot})
-        if a["title"]:
-            rows.append({"text": "لقبك", "value": a["title"]})
-        self._set_card({"kind": "stat", "title": "رصيدك", "me": True, "note": "المحفظة",
-                        "stats": [(fmt_n(a["balance"]), "نقطة", True), (r["name"], "الرتبة"),
-                                  (str(a["streak"]), "سلسلة اليومي"), (fmt_n(a["week_score"]), "نشاط الأسبوع")],
-                        "rows": rows})
-        return "\n".join(lines)
 
-    def c_daily(self, pk, username, args, where):
-        r = self.eco.checkin(pk, username)
-        if not r["ok"]:
-            return f"⏳ استلمت راتبك اليوم. الجاي بعد {fmt_wait(r['wait_s'])}.\n🔥 سلسلتك: {r['streak']} يوم"
-        msg = f"✅ راتبك اليومي: +{r['amount']} نقطة\n🔥 سلسلة {r['streak']} يوم"
-        if r["bonus"]:
-            msg += f"\n🎁 مكافأة الأسبوع الكامل: +{r['bonus']}"
-        else:
-            msg += f"\n(كل يوم متتالي يزيد راتبك، وكل 7 أيام مكافأة)"
-        self._set_card({"kind": "stat", "title": "راتبك اليومي", "me": True, "note": "يومي",
-                        "stats": [(f"+{r['amount']}", "نقطة", True), (str(r["streak"]), "سلسلة (يوم)"),
-                                  (fmt_n(self.eco.balance(pk)), "رصيدك")],
-                        "rows": [{"text": "مكافأة الأسبوع الكامل", "value": f"+{r['bonus']}"}] if r["bonus"] else []})
-        return msg + f"\n💰 رصيدك: {fmt_n(self.eco.balance(pk))}"
 
-    def c_top(self, pk, username, args, where):
-        period = "week"
-        if args:
-            period = {"موسم": "season", "الموسم": "season", "شهر": "season", "الشهر": "season",
-                      "الكل": "all", "كل": "all", "عام": "all", "اسبوع": "week", "الاسبوع": "week"}.get(args[0], "week")
-        title = {"week": "🏆 متصدرين الأسبوع", "season": "👑 متصدرين الموسم (الشهر)", "all": "🌟 الأعلى رتبة (كل الأوقات)"}[period]
-        rows = self.eco.leaderboard(period, 10)
-        if not rows:
-            return title + "\nما أحد بعد. كون الأول! اكتب: يومي"
-        medals = ["🥇", "🥈", "🥉"]
-        lines = [title]
-        for i, r in enumerate(rows, 1):
-            m = medals[i - 1] if i <= 3 else f"{i}."
-            nm = f"@{r['username']}" if r["username"] else "مستخدم"
-            t = f" «{r['title']}»" if r["title"] else ""
-            lines.append(f"{m} {nm}{t} {r['rank']['emoji']} — {fmt_n(r['score'])}")
-        self._set_card({"kind": "list", "title": title.split(" ", 1)[1], "subtitle": "لوحة الصدارة", "note": "توب",
-                        "rows": [{"text": f"@{r['username']}" if r["username"] else "مستخدم", "pk": r["pk"],
-                                  "sub": f"{r['rank']['emoji']} {r['rank']['name']} · {fmt_n(r['score'])} نشاط"
-                                         + (f" · «{r['title']}»" if r["title"] else "")} for r in rows]})
-        place, sc = self.eco.my_place(pk, period if period != "all" else "week")
-        if period != "all":
-            lines.append(f"\nمركزك: {place} ({fmt_n(sc)})" if place else "\nما عندك نشاط بهالفترة بعد.")
-        if period == "week":
-            pr = self.eco.cfg["weekly_prizes"]
-            lines.append(f"🎁 جوائز نهاية الأسبوع: {pr[0]}/{pr[1]}/{pr[2]} نقطة (للثلاثة الأوائل)")
-        return "\n".join(lines)
 
-    def c_shop(self, pk, username, args, where):
-        e = self.eco
-        r = e.account(pk)["rank"]
-        lines = ["🛒 أسعار الخدمات (بالنقاط):"]
-        for key, name in ITEM_NAMES:
-            cost = e.price(key, pk)
-            lines.append(f"{name}: {cost if cost else 'مجاني 🆓'}")
-        lines.append(f"🏷 لقب مميز: {max(1, round(e.cfg['title_first'] * e.m_price))} (للفضة وفوق) — الأمر: لقبي <النص>")
-        if r["discount"]:
-            lines.append(f"\n{r['emoji']} أسعارك فيها خصم رتبتك {int(r['discount'] * 100)}%")
-        lines.append("\n💡 الأسعار تتعدل تلقائياً حسب حركة السوق.")
-        lines.append("رصيدك: " + fmt_n(e.balance(pk)))
-        self._set_card({"kind": "stat", "title": "المتجر", "subtitle": "أسعار الخدمات بالنقاط", "note": "متجر",
-                        "me": True,
-                        "stats": [(fmt_n(e.balance(pk)), "رصيدك", True)],
-                        "rows": [{"text": name, "value": (str(e.price(key, pk)) if e.price(key, pk) else "مجاني")}
-                                 for key, name in ITEM_NAMES][:12]})
-        return "\n".join(lines)
 
-    def c_quest(self, pk, username, args, where):
-        lines = ["🎯 مهام الأسبوع:"]
-        for q in self.eco.quest_progress(pk):
-            mark = "✅" if q["done"] else "▫️"
-            lines.append(f"{mark} {q['name']}: {q['have']}/{q['need']} ← جائزة {q['reward']}")
-        lines.append("\nالمهام تنحسب تلقائياً: اليومي، رسائل الكروب، التصويت، الردود عليك.")
-        qs = list(self.eco.quest_progress(pk))
-        self._set_card({"kind": "stat", "title": "مهام الأسبوع", "me": True, "note": "مهام",
-                        "stats": [(f"{sum(1 for q in qs if q['done'])}/{len(qs)}", "منجزة", True)],
-                        "rows": [{"text": q["name"], "value": f"{q['have']}/{q['need']}",
-                                  "sub": f"الجائزة {q['reward']} نقطة", "progress": min(1, q["have"] / max(1, q["need"]))}
-                                 for q in qs]})
-        return "\n".join(lines)
 
     def _target_amount(self, args):
         user = amount = None
@@ -236,89 +140,116 @@ class PointsUI:
                 amount = int(a)
         return user, amount
 
-    def c_gift(self, pk, username, args, where):
-        user, amount = self._target_amount(args)
-        if not user or not amount:
-            return "الصيغة: تحويل @يوزر 50"
-        dst = self._find(user)
-        if not dst:
-            return f"ما أعرف @{user} — لازم يكون استخدم البوت قبل."
-        ok, key, got = self.eco.transfer(pk, dst, amount)
-        c = self.eco.cfg
-        msgs = {"self": "ما تقدر تحول لنفسك 😅", "min": f"أقل مبلغ تحويل {c['gift_min']}",
-                "new": "التحويل يفتح بعد ما تجمع شوية نشاط (حسابك جديد).",
-                "cap": f"وصلت حد التحويل اليومي ({c['gift_daily_cap']}).", "funds": "رصيدك ما يكفي."}
-        if not ok:
-            return "❌ " + msgs.get(key, "ما تم التحويل")
-        self.eco.notice(dst, f"🎁 وصلتك هدية {got} نقطة من @{username or pk}")
-        return f"✅ حولت {amount} نقطة لـ @{user} (وصله {got} بعد ضريبة {amount - got}).\n💰 رصيدك: {fmt_n(self.eco.balance(pk))}"
 
-    def c_duel(self, pk, username, args, where):
-        if not args:
-            d = self.eco.duel_status(pk)
-            if not d:
-                return ("⚔️ التحدي: تراهن بنقاط ضد شخص، ومن يسوي نشاط أكثر خلال 24 ساعة (يومي، رسائل جودة، تصويت…) "
-                        "ياخذ الجائزة.\nالصيغة: تحدي @يوزر 50")
-            if d["state"] == "offer":
-                return f"⏳ عندك طلب تحدي بانتظار الرد (رهان {d['stake']})."
-            return f"⚔️ تحدي شغّال: أنت {d['a_score'] if d['a'] == pk else d['b_score']} مقابل خصمك " \
-                   f"{d['b_score'] if d['a'] == pk else d['a_score']}"
-        user, amount = self._target_amount(args)
-        if not user or not amount:
-            return "الصيغة: تحدي @يوزر 50"
-        dst = self._find(user)
-        if not dst:
-            return f"ما أعرف @{user} — لازم يكون استخدم البوت قبل."
-        ok, key, did = self.eco.duel_offer(pk, dst, amount)
-        c = self.eco.cfg
-        msgs = {"self": "ما تتحدى نفسك 😅", "stake": f"الرهان بين {c['duel_min']} و{c['duel_max']}",
-                "new_a": "تحتاج شوية نشاط قبل التحدي.", "new_b": "خصمك حسابه جديد (ما عنده نشاط كافي).",
-                "busy": "أحدكم عنده تحدي شغّال.", "funds": "رصيدك ما يكفي."}
-        if not ok:
-            return "❌ " + msgs.get(key, "ما انفتح التحدي")
-        self.eco.notice(dst, f"⚔️ @{username or pk} يتحداك على {amount} نقطة!\nارسل: قبول تحدي — أو: رفض تحدي (المهلة {c['duel_offer_minutes']} دقيقة)")
-        return (f"⚔️ أرسلت التحدي لـ @{user} (رهانك {amount} محجوز). إذا ما رد خلال "
-                f"{c['duel_offer_minutes']} دقيقة ترجع نقاطك.")
 
-    def c_duel_yes(self, pk, username, args, where):
-        ok, key, d = self.eco.duel_accept(pk)
-        if not ok:
-            return "ما عندك طلب تحدي." if key == "none" else "رصيدك ما يكفي لقبول التحدي."
-        self.eco.notice(d["a"], "✅ انقبل تحديك! بدأ العد لـ 24 ساعة. شد حيلك 💪")
-        return f"⚔️ بدأ التحدي! رهان {d['stake']} لكل واحد، والأنشط خلال {self.eco.cfg['duel_hours']} ساعة يفوز."
 
-    def c_duel_no(self, pk, username, args, where):
-        ok, _, d = self.eco.duel_decline(pk)
-        return "تم رفض التحدي." if ok else "ما عندك طلب تحدي."
 
-    def c_title(self, pk, username, args, where):
-        ok, key, cost = self.eco.set_title(pk, " ".join(args))
-        msgs = {"bad": f"اللقب لازم يكون حروف فقط وأقل من {self.eco.cfg['title_max_len']} حرف، بدون @ أو روابط.",
-                "rank": "اللقب المميز يفتح من رتبة الفضة 🥈", "same": "هذا لقبك الحالي.",
-                "funds": f"رصيدك ما يكفي (السعر {cost})."}
-        if not ok:
-            return "❌ " + msgs.get(key, "ما انحفظ اللقب")
-        return f"🏷 تم! لقبك الجديد: {' '.join(args)}\n(الخصم: {cost} نقطة)"
 
-    def c_invite(self, pk, username, args, where):
-        c = self.eco.cfg
-        return (f"🤝 كود دعوتك: {self.eco.referral_code(pk)}\n"
-                f"خلي صديقك الجديد يرسل للبوت: احالة {self.eco.referral_code(pk)}\n"
-                f"لما يسوي {c['referral_days']} أيام «يومي» تاخذ {c['referral_referrer']} وهو ياخذ {c['referral_referee']}.")
 
-    def c_ref(self, pk, username, args, where):
-        if not args:
-            return "الصيغة: احالة R1a2b3c"
-        ok, key = self.eco.use_referral(pk, args[0])
-        msgs = {"ok": "✅ انسجلت دعوتك! سوّي «يومي» %d أيام وتوصلكم المكافأة." % self.eco.cfg["referral_days"],
-                "bad": "الكود غلط.", "self": "ما تدعي نفسك 😅", "unknown": "الكود مو موجود.",
-                "already": "سبق وسجلت كود دعوة.", "old": "كود الدعوة يُقبل بأول 3 أيام من استخدامك للبوت."}
-        return msgs[key]
+
+
+    def _lv(self, pk):
+        a = self.eco.account(pk)
+        return a, a["level"], a["rank"]
+
+    @staticmethod
+    def _bar(p, n=10):
+        k = int(round(max(0.0, min(1.0, p)) * n))
+        return "▓" * k + "░" * (n - k)
+
+    def c_bal(self, pk, username, args, where):
+        a, lv, r = self._lv(pk)
+        lines = [f"🎖 مستواك: {lv['level']}/100 — {r['emoji']} {r['name']}",
+                 f"✨ نقاط التفاعل: {fmt_n(a['score'])}"]
+        if lv["max"]:
+            lines.append("👑 وصلت أعلى مستوى!")
+        else:
+            lines.append(f"⬆️ {self._bar(lv['progress'])} باقي {fmt_n(lv['need'] - lv['into'])} للمستوى {lv['level'] + 1}")
+        if r["next_at"]:
+            nlv = next((l for l in range(1, 101) if xp_for_level(l) >= r["next_at"]), 100)
+            lines.append(f"🏅 الرتبة الجاية: {r['next_name']} عند المستوى {nlv}")
+        place, sc = self.eco.my_place(pk, "week")
+        lines.append(f"🏁 هذا الأسبوع: {fmt_n(a['week_score'])} نقطة" + (f" — المركز {place}" if place else ""))
+        if a["title"]:
+            lines.append(f"🏷 لقبك: {a['title']}")
+        lines.append("\nاكتب: توب | مهام | رتب")
+        rows = [{"text": "التقدم للمستوى " + str(lv["level"] + 1), "value": f"{fmt_n(lv['into'])}/{fmt_n(lv['need'])}",
+                 "progress": lv["progress"]}] if not lv["max"] else []
+        self._set_card({"kind": "stat", "title": "مستواك", "me": True, "note": "المستويات",
+                        "stats": [(f"{lv['level']}/100", "المستوى", True), (r["name"], "الرتبة"),
+                                  (fmt_n(a["score"]), "نقاط التفاعل"), (fmt_n(a["week_score"]), "هذا الأسبوع")],
+                        "rows": rows})
+        return "\n".join(lines)
+
+    def c_daily(self, pk, username, args, where):
+        return "ℹ️ ما في راتب يومي. مستواك يرتفع بتفاعلك بالكروب: رسائل، ردود، تصويت، مهام. اكتب «نقاطي» تشوف مستواك."
+
+    def c_top(self, pk, username, args, where):
+        period = "week"
+        if args:
+            period = {"موسم": "season", "الموسم": "season", "شهر": "season", "الشهر": "season",
+                      "الكل": "all", "كل": "all", "عام": "all", "اسبوع": "week", "الاسبوع": "week"}.get(args[0], "week")
+        title = {"week": "🏆 متصدرين الأسبوع", "season": "👑 متصدرين الموسم (الشهر)",
+                 "all": "🌟 الأعلى مستوى (كل الأوقات)"}[period]
+        rows = self.eco.leaderboard(period, 10)
+        if not rows:
+            return title + "\nما أحد بعد. تفاعل وكون الأول!"
+        medals = ["🥇", "🥈", "🥉"]
+        lines = [title]
+        for i, r in enumerate(rows, 1):
+            m = medals[i - 1] if i <= 3 else f"{i}."
+            nm = f"@{r['username']}" if r["username"] else "مستخدم"
+            t = f" «{r['title']}»" if r["title"] else ""
+            lines.append(f"{m} {nm}{t} {r['rank']['emoji']} مستوى {r['level']} — {fmt_n(r['score'])}")
+        self._set_card({"kind": "list", "title": title.split(" ", 1)[1], "subtitle": "لوحة الصدارة", "note": "توب",
+                        "rows": [{"text": f"@{r['username']}" if r["username"] else "مستخدم", "pk": r["pk"],
+                                  "sub": f"مستوى {r['level']} · {r['rank']['name']} · {fmt_n(r['score'])} نقطة"
+                                         + (f" · «{r['title']}»" if r["title"] else "")} for r in rows]})
+        place, sc = self.eco.my_place(pk, period if period != "all" else "week")
+        if period != "all":
+            lines.append(f"\nمركزك: {place} ({fmt_n(sc)})" if place else "\nما عندك نشاط بهالفترة بعد.")
+        if period == "week":
+            pr = self.eco.cfg["weekly_prizes"]
+            lines.append(f"🎁 جوائز نهاية الأسبوع: {pr[0]}/{pr[1]}/{pr[2]} نقطة تفاعل للثلاثة الأوائل")
+        return "\n".join(lines)
+
+    def c_shop(self, pk, username, args, where):
+        """سلّم الرتب والمستويات (مكان المتجر القديم): كل الخدمات مجانية."""
+        a, lv, r = self._lv(pk)
+        lines = ["🎖 الرتب والمستويات (من التفاعل بالكروب):"]
+        for (first, name, emoji), nxt in zip(LEVEL_RANKS, LEVEL_RANKS[1:] + [(101, "", "")]):
+            span = f"{first}" if nxt[0] - 1 == first else f"{first}–{nxt[0] - 1}"
+            lines.append(f"{emoji} {name}: مستوى {span} (من {fmt_n(xp_for_level(first))} نقطة)")
+        lines.append(f"\nأنت: مستوى {lv['level']} — {r['emoji']} {r['name']}")
+        lines.append("كل الخدمات (تحميل/ذكاء/معلومات) مجانية.")
+        self._set_card({"kind": "stat", "title": "الرتب والمستويات", "subtitle": "من التفاعل بالكروب", "me": True,
+                        "note": "رتب", "stats": [(f"{lv['level']}/100", "مستواك", True), (r["name"], "رتبتك")],
+                        "rows": [{"text": f"{name}", "sub": f"المستوى {first}+", "value": fmt_n(xp_for_level(first))}
+                                 for first, name, emoji in [(f, n, e) for f, n, e in LEVEL_RANKS]]})
+        return "\n".join(lines)
+
+    def c_quest(self, pk, username, args, where):
+        lines = ["🎯 مهام الأسبوع:"]
+        qs = list(self.eco.quest_progress(pk))
+        for q in qs:
+            mark = "✅" if q["done"] else "▫️"
+            lines.append(f"{mark} {q['name']}: {q['have']}/{q['need']} ← جائزة {q['reward']} نقطة")
+        lines.append("\nالمهام تنحسب تلقائياً من تفاعلك بالكروب: رسائل، تصويت، ردود عليك.")
+        self._set_card({"kind": "stat", "title": "مهام الأسبوع", "me": True, "note": "مهام",
+                        "stats": [(f"{sum(1 for q in qs if q['done'])}/{len(qs)}", "منجزة", True)],
+                        "rows": [{"text": q["name"], "value": f"{q['have']}/{q['need']}",
+                                  "sub": f"الجائزة {q['reward']} نقطة", "progress": min(1, q["have"] / max(1, q["need"]))}
+                                 for q in qs]})
+        return "\n".join(lines)
+
+    def _na(self, pk, username, args, where):
+        return "ℹ️ هذا الأمر ملغى: النقاط هسة مستويات ورتب (لحد 100) تجي من التفاعل بالكروب بس."
+
+    c_gift = c_duel = c_duel_yes = c_duel_no = c_title = c_invite = c_ref = _na
 
     def c_phelp(self, pk, username, args, where):
-        return ("💰 أوامر النقاط:\nنقاطي — رصيدك ورتبتك\nيومي — راتب يومي\nتوب — المتصدرين\nمتجر — الأسعار\n"
-                "مهام — مهام الأسبوع\nتحويل @يوزر 50 — هدية (ضريبة 10%)\nتحدي @يوزر 50 — مراهنة نشاط\n"
-                "لقبي <نص> — لقب مميز\nدعوة — كود إحالة")
+        return ("🎖 أوامر المستويات:\nنقاطي — مستواك ورتبتك\nتوب — المتصدرين\nرتب — سلّم الرتب والمستويات\n"
+                "مهام — مهام الأسبوع\n\nتتقدم بالتفاعل بالكروب (رسائل، ردود، تصويت، مهام). كل الخدمات مجانية.")
 
     # ───────────── أوامر المالك
     def c_econ(self, pk, username, args, where):

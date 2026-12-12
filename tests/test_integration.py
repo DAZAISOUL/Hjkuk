@@ -109,6 +109,8 @@ def make(mode="both", cfg_extra=None, inline=True):
     cfg = dict(dm_core.DEFAULTS)
     cfg.update({"sessionid": "x", "follow_username": "v6il9v", "mode": mode,
                 "groups": {"persona_path": "/nonexistent", "reply_delay": 0, "env": {}}})
+    from economy import LEGACY_CURRENCY_CFG
+    cfg["points"] = LEGACY_CURRENCY_CFG
     cfg.update(cfg_extra or {})
     db = sqlite3.connect(":memory:", check_same_thread=False)
     bot = igbot.build(cl, cfg, db=db, env={}, inline=inline)
@@ -180,9 +182,7 @@ def main():
 
     # يومي مرتين
     out = say(bot, cl, "201", "ali", "يومي")
-    check("+30" in joined(out), "daily " + joined(out)[:50])
-    out = say(bot, cl, "201", "ali", "يومي")
-    check("استلمت راتبك اليوم" in joined(out), "daily twice")
+    check("ما في راتب يومي" in joined(out), "daily disabled " + joined(out)[:50])
 
     # ذكاء اصطناعي بالدايركت
     bot.ai = FakeAI(["بغداد"])
@@ -197,7 +197,7 @@ def main():
 
     # أمر اوليفر + أمر نقاط بالدايركت
     out = say(bot, cl, "201", "ali", "اوليفر متجر")
-    check("أسعار الخدمات" in joined(out), "oliver prefix to points")
+    check("الرتب والمستويات" in joined(out), "oliver prefix to points")
 
     # معلومات انستا تنخصم عند النجاح فقط
     eco.admin_grant("201", 200)
@@ -226,20 +226,11 @@ def main():
     msg2 = dict(msg, item_id="g2", text="اوليفر نقاطي", timestamp=int(time.time() * 1e6) + 2000)
     cl.inbox[0]["items"] = [msg2]
     bot.poll_once()
-    check(any("رصيدك" in s["text"] for s in cl.sent), "group points command answered")
+    check(any("مستواك" in s["text"] for s in cl.sent), "group points command answered")
 
-    # تحدي + إشعار للخصم
-    for p in ("201", "202"):
-        eco.db.execute("UPDATE eco_accounts SET score=400 WHERE pk=?", (p,))
-    say(bot, cl, "202", "bob", "نقاطي")                    # يسجّل خيط الدايركت لبوب
+    # التحدي/التحويل ملغيين (نظام مستويات)
     out = say(bot, cl, "201", "ali", "تحدي @bob 50")
-    check("أرسلت التحدي" in joined(out), "duel offered " + joined(out)[:60])
-    mark = len(cl.dm)
-    bot._tick_at = 0
-    bot.housekeeping()
-    check(any(tid == "7202" and "يتحداك" in t for tid, t in cl.dm[mark:]), "duel notice delivered")
-    out = say(bot, cl, "202", "bob", "قبول تحدي")
-    check("بدأ التحدي" in joined(out), "duel accepted")
+    check("ملغى" in joined(out), "duel disabled " + joined(out)[:60])
     check(eco.ledger_ok(), "ledger ok at end")
 
     # وضع dm: بدون كروبات | وضع groups: الدايركت ما ينعالج

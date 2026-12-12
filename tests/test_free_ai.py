@@ -19,7 +19,7 @@ def check(cond, msg):
     OK += 1
 
 
-eco = Economy(sqlite3.connect(":memory:", check_same_thread=False), cfg={"ctl": {"band": 1e9}})
+eco = Economy(sqlite3.connect(":memory:", check_same_thread=False), cfg={"ctl": {"band": 1e9}, "prices": {"video_sd": 10}})
 pk = "501"
 eco.account(pk)
 eco.db.execute("UPDATE eco_accounts SET balance=0 WHERE pk=?", (pk,))
@@ -43,7 +43,7 @@ check(not ok and cost >= 1, "video denied with 0 balance")
 
 # المتجر يعرض مجاني
 shop = PointsUI(eco, brand="@b").c_shop(pk, "u", [], "dm")
-check(shop.count("مجاني") == 2, "shop shows free twice: " + shop)
+check("مجانية" in shop and "مستوى" in shop, "shop = ranks ladder, all free: " + shop)
 
 # الشخصية
 persona = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "persona.txt"), encoding="utf-8").read()
