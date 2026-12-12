@@ -1188,7 +1188,6 @@ class GroupService:
                 return
             if self.cfg["reply_delay"] > 0:
                 self.sleep(self.cfg["reply_delay"])
-            answer = self._addressed(tid, uid, uname, answer)
             delivered = self._reply(answer[:950], tid, item) is not None
             if delivered:
                 log.info("تم الرد على @%s", uname)
@@ -1197,23 +1196,6 @@ class GroupService:
         finally:
             if charged and not delivered:
                 self._eco("refund", uid, iid)
-
-    def _addressed(self, tid, uid, uname, answer):
-        """لو أكثر من واحد يحچي بالكروب هسة: ابدأ الرد باسم السائل حتى يعرف الكل لمن الرد."""
-        try:
-            since = self.clock() - int(self.cfg.get("busy_window_seconds", 180))
-            row = self._x("SELECT COUNT(DISTINCT user_id) FROM g_messages WHERE thread_id=? AND ts>=? AND is_bot=0",
-                          (tid, since), "one")
-            if not row or int(row[0]) < 2:
-                return answer
-            nick = self._nick(uid)
-            label = nick or f"@{uname}"
-            head = answer[:60].lower()
-            if str(uname).lower() in head or (nick and nick.lower() in head):
-                return answer
-            return f"{label}، {answer}"
-        except Exception:
-            return answer
 
     def _insufficient(self, uid, tid, item, cost, bal):
         now = self.clock()

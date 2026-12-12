@@ -124,14 +124,6 @@ class GroupTests(tf.Base):
         ok("(Vil فيل)" in svc._who("302", "v6il9v") or "(" in svc._who("302", "v6il9v"), svc._who("302", "v6il9v"))
         ok("(M)" in svc._who("301", "i6ll9ll"))
 
-    def test_reply_addressed_only_when_busy(self):
-        self.say("هلا", uid="201")
-        ok(self.svc._addressed("G1", "201", "user1", "جوابي") == "جوابي", "واحد بس يحچي: بدون اسم")
-        self.say("وانا هنا", uid="202")
-        out = self.svc._addressed("G1", "201", "user1", "جوابي")
-        ok(out.startswith("@user1، ") or out.startswith("Name 1، "), out)
-        ok(self.svc._addressed("G1", "201", "user1", "يا user1 جوابي").startswith("يا user1"), "ما يكرر الاسم")
-
     def test_ai_jobs_parallel_per_user_and_profile_nonblocking(self):
         keys = []
         class Ex:
