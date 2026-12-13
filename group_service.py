@@ -74,12 +74,15 @@ GROUP_DEFAULTS = {
     "img_group_daily": 15,           # سقف توليد الصور يومياً لكل كروب (يحمي حصة المفاتيح المجانية)
     "vision": True,                  # فهم الصور: رد على صورة + سؤال
     "tone_guard": True,              # يلحق ضابط نبرة خفيفة (بدون شتم/تنمر) بالشخصية؛ False = نبرة الملف كما هي
-    "context_recent": 15,
-    "context_retrieved": 3,
-    "context_facts": 10,
+    "context_recent": 10,
+    "context_retrieved": 2,
+    "context_facts": 8,
     "digest_every": 30,
     "ai_default_enabled": True,
-    "ai_max_tokens": 500,
+    "ai_max_tokens": 300,            # ردود قصيرة = أسرع توليد
+    "auto_chance": 0.35,             # وضع التدخل: احتمال ينظر بالرسالة (يرتفع للأسئلة)
+    "auto_min_gap": 40,              # ثواني بين تدخلين بنفس الكروب
+    "auto_daily": 60,                # سقف التدخلات اليومي لكل كروب (حماية الحصة والحظر)
     "allowed_thread_ids": [],
     "admin_pks": [],                 # أدمنية إضافيون بالمعرّف (pk) لكل الكروبات
     "seen_keep_days": 14,
@@ -116,6 +119,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS g_seen(id TEXT PRIMARY KEY, ts REAL);
 CREATE INDEX IF NOT EXISTS g_seen_ts ON g_seen(ts);
 CREATE TABLE IF NOT EXISTS g_settings(thread_id TEXT PRIMARY KEY, ai_enabled INTEGER);
+CREATE TABLE IF NOT EXISTS g_autotalk(thread_id TEXT PRIMARY KEY, on_ INTEGER);
 CREATE TABLE IF NOT EXISTS g_kv(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS g_vote_codes(
     code TEXT PRIMARY KEY, req_key TEXT, voter_id TEXT, thread_id TEXT, ts REAL);
@@ -249,6 +253,8 @@ class GroupService:
         self.host = host
         self.cfg = {**GROUP_DEFAULTS, **(cfg or {})}
         self._img_last, self._img_day = {}, {}
+        self._auto_last, self._auto_day = {}, {}
+        self.rng = random.Random()
         env = self.cfg.get("env")
         env = os.environ if env is None else env
         if not self.cfg.get("log_thread_id") and env.get("OLIVER_LOG_THREAD_ID"):
@@ -1247,6 +1253,58 @@ class GroupService:
             if charged and not delivered:
                 self._eco("refund", uid, iid)
 
+    def _auto_on(self, tid):
+        row = self._x("SELECT on_ FROM g_autotalk WHERE thread_id=?", (tid,), "one")
+        return bool(row[0]) if row else False
+
+    def _set_auto(self, tid, on):
+        self._x("INSERT OR REPLACE INTO g_autotalk VALUES(?,?)", (tid, int(on)))
+
+    AUTO_ON = {"تكلم", "تدخل", "شغل التدخل", "تشغيل التدخل", "تكلم من نفسك", "وضع التدخل"}
+    AUTO_OFF = {"اسكت", "لا تتدخل", "وقف التدخل", "ايقاف التدخل", "سكوت"}
+
+    def _maybe_auto(self, th, tid, item, uid, uname, text):
+        """وضع التدخل: يقرر هو إذا يعلّق. بوابات رخيصة أول (احتمال/كولداون/سقف) والقرار النهائي للموديل (SKIP)."""
+        if not self._auto_on(tid) or self.ai is None or not self.ai.available():
+            return
+        t = text.strip()
+        if len(t) < 4 or t.startswith(".") or re.search(r"https?://", t) or parse_vote(t)[0]:
+            return
+        now = self.clock()
+        if now - self._auto_last.get(tid, -1e18) < self.cfg["auto_min_gap"]:
+            return
+        day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        if self._auto_day.get((tid, day), 0) >= self.cfg["auto_daily"]:
+            return
+        chance = self.cfg["auto_chance"]
+        if "?" in t or "؟" in t:
+            chance = min(1.0, chance * 1.8)
+        if self.rng.random() >= chance:
+            return
+        self._auto_last[tid] = now                      # نحجز الدور حتى ما تتكدس مهام
+        self._auto_day = {k: v for k, v in self._auto_day.items() if k[1] == day}
+        self._auto_day[(tid, day)] = self._auto_day.get((tid, day), 0) + 1
+        self._slow().submit(f"a:{tid}", self._auto_job, tid, item, uid, uname, t)
+
+    def _auto_job(self, tid, item, uid, uname, text):
+        sent = False
+        try:
+            system = self._build_system(tid, text, uid, uname, None)
+            system += ("\n\nوضع التدخل: أنت جالس بالكروب وما أحد ناداك. هذي رسالة عضو مو موجهة لك. "
+                       "علّق فقط إذا عندك شي حقيقي: نكتة خفيفة، معلومة تفيد، دعم لحد زعلان، أو تفاعل طبيعي مع الموضوع. "
+                       "إذا ما تحتاج تتدخل اكتب كلمة SKIP فقط بدون أي شي ثاني. لا تتدخل بخلافات أو خصوصيات. "
+                       "ردك جملة وحدة قصيرة بلهجة الربع.")
+            me = self._who(uid, uname)
+            ans = self.ai.ask(f"[{me}] كتب: {text}", system=system, tier=self.cfg["ai_tier"], max_tokens=160)
+            if not ans or ans.strip().upper().startswith("SKIP") or "SKIP" in ans[:12].upper():
+                self._auto_last[tid] = self.clock() - self.cfg["auto_min_gap"] + 8   # ما علّق: يرجع ينظر بسرعة
+                return
+            sent = self._reply(ans[:400], tid, item) is not None
+        except Exception as e:
+            if self._fatal(e):
+                raise
+            log.error("auto error: %s", e.__class__.__name__)
+
     def _rep_images(self, rep_item):
         """صورة الرسالة المردود عليها (إن وُجدت) كقائمة [(mime, bytes)] للذكاء؛ فشل = []."""
         if not rep_item or not self.cfg.get("vision", True):
@@ -1983,6 +2041,8 @@ class GroupService:
             if rep_uid and rep_uid not in (uid, self.my_pk):
                 self._eco("earn_reply", rep_uid, uid, iid)
             self._eco("earn_chat", uid, uname, text, tid, iid)
+            if enabled:
+                self._maybe_auto(th, tid, item, uid, uname, text)
             return
 
         q = (question or "").strip()
@@ -1998,6 +2058,15 @@ class GroupService:
             self._set_ai_enabled(tid, on)
             name = self.cfg["bot_display_name"]
             self._reply(f"✅ تم تشغيل {name} بهذا الكروب." if on else f"⏹️ تم إيقاف {name} بهذا الكروب.", tid, item)
+            return
+        if qn in self.AUTO_ON or qn in self.AUTO_OFF:
+            if not self._is_admin(th, uid):
+                self._reply("🚫 هذا الأمر للأدمن بس.", tid, item)
+                return
+            on = qn in self.AUTO_ON
+            self._set_auto(tid, on)
+            self._reply("تمام، هسه أتدخل بالسوالف إذا شفت شي يستاهل 😎" if on else "تمام، أسكت وما أرد إلا لو ناداني أحد.",
+                        tid, item)
             return
         if qn in ("نشاط", "احصائيات", "تحليل", "احصائيات الكروب"):
             self._card(tid, self._engagement_spec(tid), uid, uname)

@@ -2032,7 +2032,7 @@ class Bot:
             kw = {"images": [photo]} if photo else {}
             hist = mem.dm_recent(c.uid, 8) if mem is not None else []
             ans = self.ai.ask(prompt, system=self._dm_system(c), history=hist,
-                              tier=self.cfg.get("ai_tier", "fast"), max_tokens=500, **kw)
+                              tier=self.cfg.get("ai_tier", "fast"), max_tokens=320, **kw)
         except Exception:
             log.exception("ai ask")
         if not ans:

@@ -176,9 +176,16 @@ def parse_keys_text(text):
 
 
 class _RequestsHttp:
-    def post(self, url, headers=None, json=None, timeout=25):
+    """Session واحدة = اتصال TLS ينعاد استعماله (يوفّر ~0.2-0.5 ثانية لكل طلب)."""
+
+    def __init__(self):
         import requests
-        return requests.post(url, headers=headers, json=json, timeout=timeout)
+        self.s = requests.Session()
+        from requests.adapters import HTTPAdapter
+        self.s.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=16))
+
+    def post(self, url, headers=None, json=None, timeout=25):
+        return self.s.post(url, headers=headers, json=json, timeout=timeout)
 
 
 class AIRouter:
@@ -307,7 +314,7 @@ class AIRouter:
         return (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
     def ask(self, prompt, system=None, history=None, tier=None, max_tokens=400,
-            temperature=0.8, timeout=12, images=None):
+            temperature=0.8, timeout=9, images=None):
         """يرجّع نص الرد أو None. لا يرمي أبداً."""
         try:
             if not self.providers:
