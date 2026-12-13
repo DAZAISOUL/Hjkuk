@@ -169,13 +169,14 @@ def scrub(text, extra=()):
     return s
 
 
-def _thinking_config(model):
-    """أقل تفكير ممكن حسب جيل النموذج (null = ما نرسل شي)."""
+def _thinking_config(model, level=None):
+    """أقل تفكير ممكن حسب جيل النموذج (null = ما نرسل شي). level="low" للأسئلة المعقدة."""
     m = (model or "").lower()
+    low = level == "low"
     if m.startswith("gemini-3"):
-        return {"thinkingLevel": "minimal"}
+        return {"thinkingLevel": "low" if low else "minimal"}
     if "2.5-flash" in m or "2.5-flash-lite" in m:
-        return {"thinkingBudget": 0}
+        return {"thinkingBudget": 512 if low else 0}
     return None
 
 
@@ -301,7 +302,8 @@ class AIRouter:
         return ([p for p in ready if p.tier == want] + [p for p in ready if p.tier != want] + cooling)
 
     # ── الاستدعاءات
-    def _gemini(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None, images=None):
+    def _gemini(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None, images=None,
+                search=False, think=None):
         model = model or p.model
         contents = []
         for m in history or []:
@@ -311,11 +313,14 @@ class AIRouter:
                  for mt, raw in (images or [])]
         parts.append({"text": prompt})
         contents.append({"role": "user", "parts": parts})
-        gen = {"maxOutputTokens": max_tokens + 256, "temperature": temperature}   # +256 احتياط لو النموذج فكّر
-        think = None if (id(p), model) in self._no_think else _thinking_config(model)
+        # +256 احتياط لو النموذج فكّر؛ مع تفكير low نزيد لأن توكنز التفكير تُحسب من نفس الحد
+        gen = {"maxOutputTokens": max_tokens + (1024 if think == "low" else 256), "temperature": temperature}
+        think = None if (id(p), model) in self._no_think else _thinking_config(model, think)
         if think:
             gen["thinkingConfig"] = think        # بدون تفكير طويل: أسرع بكثير وما ياكل توكنز الرد
         body = {"contents": contents, "generationConfig": gen}
+        if search:
+            body["tools"] = [{"google_search": {}}]      # بحث ويب (grounding) للحقائق الحالية
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         hdr = {"x-goog-api-key": p.key, "Content-Type": "application/json"}
@@ -335,7 +340,8 @@ class AIRouter:
             text = trim_cut_sentence(text)
         return text
 
-    def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None, images=None):
+    def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None, images=None,
+                search=False, think=None):
         msgs = ([{"role": "system", "content": system}] if system else [])
         for m in history or []:
             role = "assistant" if m.get("role") in ("assistant", "model") else "user"
@@ -357,7 +363,7 @@ class AIRouter:
         return (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
     def ask(self, prompt, system=None, history=None, tier=None, max_tokens=400,
-            temperature=0.8, timeout=9, images=None, humanize=True):
+            temperature=0.8, timeout=9, images=None, humanize=True, search=False, think=None):
         """يرجّع نص الرد أو None. لا يرمي أبداً."""
         try:
             if not self.providers:
@@ -375,12 +381,25 @@ class AIRouter:
                     fast = (tier in ("gemma", "fast", "cheap") and p.provider == "gemini"
                             and p.model == DEFAULT_GEMINI_STRONG and p.tier != "fast")
                     kw = {"images": images} if images else {}
-                    r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout,
-                                    model=DEFAULT_GEMINI_FAST if fast else None, **kw)
-                    status = getattr(r, "status_code", 200)
-                    if fast and status in (400, 404):
-                        r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout, **kw)
+                    if think and p.provider == "gemini":
+                        kw["think"] = think
+                    use_search = bool(search) and p.provider == "gemini"
+                    fmodel = DEFAULT_GEMINI_FAST if fast else None
+                    # محاولات: (بحث + موديل سريع) ← بدون بحث ← الموديل الأصلي. 400/404 = غير مدعوم فننزل درجة.
+                    variants = [(fmodel, use_search)]
+                    if use_search:
+                        variants.append((fmodel, False))
+                    if fast:
+                        variants.append((None, False))
+                    for vmodel, vsearch in variants:
+                        kw2 = dict(kw)
+                        if vsearch:
+                            kw2["search"] = True
+                        r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout,
+                                        model=vmodel, **kw2)
                         status = getattr(r, "status_code", 200)
+                        if status not in (400, 404):
+                            break
                     if status != 200:
                         last = f"{p.provider}: HTTP {status}"
                         self._mark_fail(p, status)

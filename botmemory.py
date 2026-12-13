@@ -15,7 +15,7 @@ log = logging.getLogger("igbot.mem")
 MESSAGES_DDL = """
 CREATE TABLE IF NOT EXISTS g_messages(
     item_id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT,
-    username TEXT, text TEXT, ts REAL, is_bot INTEGER DEFAULT 0, is_reply INTEGER DEFAULT 0);
+    username TEXT, text TEXT, ts REAL, is_bot INTEGER DEFAULT 0, is_reply INTEGER DEFAULT 0, reply_to TEXT);
 CREATE INDEX IF NOT EXISTS idx_g_msg ON g_messages(thread_id, ts);
 """
 

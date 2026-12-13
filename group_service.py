@@ -22,7 +22,8 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
-from igcommon import TONE_GUARD, Dedup
+from igcommon import TONE_GUARD, Dedup, ai_plan, time_block
+from social import SocialGraph
 import vision
 
 LRM, FSI, PDI = "\u200e", "\u2068", "\u2069"
@@ -80,6 +81,9 @@ GROUP_DEFAULTS = {
     "digest_every": 30,
     "ai_default_enabled": True,
     "ai_max_tokens": 300,            # ردود قصيرة = أسرع توليد
+    "rel_every": 40,                 # كل كم رسالة جديدة يحلل العلاقات بين الأعضاء (بالخلفية)
+    "smart_mode": True,              # سؤال معقد/حقيقة حالية → موديل أقوى (+بحث ويب)
+    "smart_min_chars": 90,
     "auto_chance": 0.35,             # وضع التدخل: احتمال ينظر بالرسالة (يرتفع للأسئلة)
     "auto_min_gap": 40,              # ثواني بين تدخلين بنفس الكروب
     "auto_daily": 60,
@@ -289,6 +293,8 @@ class GroupService:
         self.has_fts = False
         self._init_db()
         self.memory = memory or Memory(db, db_lock, clock)
+        self.social = SocialGraph(db, db_lock, clock)
+        self.rel_counter = defaultdict(int)
         self.start_ts = clock()
         self.names = {}
         self.threads = {}                # آخر بيانات خام لكل كروب
@@ -506,13 +512,14 @@ class GroupService:
             return 0
 
     # ───────────────────────── رسائل الذاكرة ─────────────────────────
-    def _log_message(self, iid, tid, uid, uname, text, ts, is_bot, is_reply=False, observe=True):
+    def _log_message(self, iid, tid, uid, uname, text, ts, is_bot, is_reply=False, observe=True, reply_to=None):
         fresh = False
         try:
             with self.lock:
                 cur = self.db.execute(
-                    "INSERT OR IGNORE INTO g_messages(item_id,thread_id,user_id,username,text,ts,is_bot,is_reply) "
-                    "VALUES(?,?,?,?,?,?,?,?)", (iid, tid, uid, uname, text, ts, int(is_bot), int(is_reply)))
+                    "INSERT OR IGNORE INTO g_messages(item_id,thread_id,user_id,username,text,ts,is_bot,is_reply,reply_to) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)", (iid, tid, uid, uname, text, ts, int(is_bot), int(is_reply),
+                                                  str(reply_to) if reply_to else None))
                 if cur.rowcount and self.has_fts:
                     self.db.execute("INSERT INTO g_msg_fts(item_id,thread_id,text) VALUES(?,?,?)", (iid, tid, text))
                 if cur.rowcount and not is_bot:
@@ -1051,7 +1058,7 @@ class GroupService:
         return "ألقاب/أسماء مستعارة معروفة بهذا الكروب:\n" + "\n".join(lines[:15])
 
     def _recent_messages(self, tid, n):
-        rows = self._x("SELECT item_id, username, text, is_bot, user_id FROM g_messages WHERE thread_id=? "
+        rows = self._x("SELECT item_id, username, text, is_bot, user_id, reply_to FROM g_messages WHERE thread_id=? "
                        "ORDER BY ts DESC, rowid DESC LIMIT ?", (tid, n), "all") or []
         return list(reversed(rows))
 
@@ -1070,7 +1077,7 @@ class GroupService:
         if self.has_fts:
             try:
                 q = " OR ".join(f'"{w}"*' for w in words)
-                rows = self._x("SELECT m.item_id, m.username, m.text, m.is_bot, m.user_id FROM g_msg_fts "
+                rows = self._x("SELECT m.item_id, m.username, m.text, m.is_bot, m.user_id, m.reply_to FROM g_msg_fts "
                                "JOIN g_messages m ON m.item_id = g_msg_fts.item_id "
                                "WHERE g_msg_fts MATCH ? AND g_msg_fts.thread_id = ? ORDER BY rank LIMIT ?",
                                (q, tid, limit), "all")
@@ -1078,7 +1085,7 @@ class GroupService:
                 rows = None
         if rows is None:
             cond = " OR ".join("text LIKE ?" for _ in words)
-            rows = self._x(f"SELECT item_id, username, text, is_bot, user_id FROM g_messages "
+            rows = self._x(f"SELECT item_id, username, text, is_bot, user_id, reply_to FROM g_messages "
                            f"WHERE thread_id=? AND ({cond}) ORDER BY ts DESC LIMIT ?",
                            (tid, *[f"%{w}%" for w in words], limit), "all") or []
         return [r for r in rows if r[0] not in exclude][:n]
@@ -1087,10 +1094,14 @@ class GroupService:
         uname, text, is_bot = row[1], row[2], row[3]
         uid = row[4] if len(row) > 4 else None
         who = "أنت" if is_bot else (self._who(uid, uname) if uid else ("@" + str(uname) if uname else "عضو مجهول"))
-        return f"{who}: {(text or '')[:300]}"
+        rt = row[5] if len(row) > 5 else None
+        arrow = ""
+        if rt and str(rt) != str(uid):
+            arrow = " ↩ أنت" if str(rt) == str(self.my_pk) else f" ↩ {self._who(rt, self._uname(rt))}"
+        return f"{who}{arrow}: {(text or '')[:300]}"
 
     def _user_recent(self, tid, uid, n):
-        rows = self._x("SELECT item_id, username, text, is_bot, user_id FROM g_messages WHERE thread_id=? AND user_id=? "
+        rows = self._x("SELECT item_id, username, text, is_bot, user_id, reply_to FROM g_messages WHERE thread_id=? AND user_id=? "
                        "AND is_bot=0 ORDER BY ts DESC, rowid DESC LIMIT ?", (tid, str(uid), n), "all") or []
         return list(reversed(rows))
 
@@ -1138,6 +1149,9 @@ class GroupService:
                      "وليس على شكل اليوزر. لا تنسب كلام أو رأي أو صفة أو سؤال شخص لشخص ثاني أبداً. "
                      "أي معلومة عن شخص تخصه هو بس. إذا مو متأكد منو قال شي، قل ما متأكد بدل التخمين. "
                      "جاوب السائل الحالي هو بس، ولا تعتبر أي عضو ثاني هو السائل. لا تكتب الرمز # بردك.")
+        pn = self._presence_note(tid, uid) if uid else ""
+        if pn:
+            lines.append(f"ملاحظة عن السائل: {pn} (تفاعل مع هالشي بشكل طبيعي إذا يناسب، مثل واحد لاحظ).")
         lines.append(self._learned_block(tid, uid, uname))
         mine = self._user_recent(tid, uid, 6) if uid else []
         if mine:
@@ -1149,6 +1163,7 @@ class GroupService:
         parts = [self.persona]
         if self.cfg.get("tone_guard", True):
             parts.append(TONE_GUARD)
+        parts.append(time_block(self.clock(), self.cfg.get("tz_offset", 3)))
         for extra in (self._style_from_db(tid), self._mem_card(tid)):
             if extra:
                 parts.append(extra)
@@ -1165,6 +1180,12 @@ class GroupService:
                          + "\n".join(self._fmt_row(r) for r in recent))
         if uname:
             parts.append(self._speaker_block(tid, uid, uname, qauthor, recent))
+        soc = self._social_block(tid, uid, question, recent)
+        if soc:
+            parts.append(soc)
+        act = self._activity_block(tid)
+        if act:
+            parts.append(act)
         return "\n\n".join(parts)
 
     def _profile_context(self, uid):
@@ -1244,9 +1265,11 @@ class GroupService:
             kw = {"images": images} if images else {}
             if images:
                 q += "\n[مرفقة صورة من الرسالة المردود عليها — شوفها وجاوب على أساسها]"
-            answer = self.ai.ask(q, system=system, tier=self.cfg["ai_tier"], max_tokens=self.cfg["ai_max_tokens"], **kw)
+            plan = ai_plan(question, self.cfg, about_members=bool(self._mentioned_uids(tid, question)))
+            answer = self.ai.ask(q, system=system, **plan, **kw)
             if not answer:
-                answer = self.ai.ask(q, system=system, tier=self.cfg["ai_tier"], max_tokens=self.cfg["ai_max_tokens"], **kw)
+                plan.pop("search", None)                 # إعادة المحاولة بدون بحث (أسرع وأضمن)
+                answer = self.ai.ask(q, system=system, **plan, **kw)
             if not answer:
                 log.warning("فشل الذكاء لسؤال @%s (بعد إعادة محاولة)", uname)
                 self._reply("😅 ما وصلني رد من عقلي هسة (احتمال ضغط أو مشكلة اتصال)، جرّب مرة ثانية بعد شوي.",
@@ -1443,6 +1466,110 @@ class GroupService:
             if self._fatal(e):
                 raise
             log.error("revive error: %s", e.__class__.__name__)
+
+    # ───────────────────────── الدماغ الاجتماعي ─────────────────────────
+    def _observe_reactions(self, tid, item, iid, author):
+        rx = item.get("reactions")
+        if not isinstance(rx, dict) or not author or str(author) == str(self.my_pk):
+            return
+        try:
+            for r in rx.get("likes") or []:
+                if isinstance(r, dict) and str(r.get("sender_id") or "") != str(self.my_pk):
+                    self.social.react(tid, iid, r.get("sender_id"), author, None)
+            for r in rx.get("emojis") or []:
+                if isinstance(r, dict) and str(r.get("sender_id") or "") != str(self.my_pk):
+                    self.social.react(tid, iid, r.get("sender_id"), author, r.get("emoji"))
+        except Exception as e:
+            log.debug("reactions: %s", e)
+
+    def _observe_social(self, tid, uid, text, rep_uid):
+        """ردود ومنشن بين الأعضاء (بدون البوت) + نبرة تقريبية. رخيص: upsert وحد."""
+        try:
+            pos, neg = self.social.tone(text)
+            if rep_uid and rep_uid not in (uid, str(self.my_pk)):
+                self.social.edge(tid, uid, rep_uid, replies=1, pos=pos, neg=neg)
+            low = {str(n).lower(): u for u, n in self.names.items() if n}
+            for m in set(re.findall(r"@([\w.]{2,30})", text)):
+                tgt = low.get(m.lower())
+                if tgt and tgt not in (uid, str(self.my_pk), rep_uid):
+                    self.social.edge(tid, uid, tgt, mentions=1, pos=pos, neg=neg)
+        except Exception as e:
+            log.debug("social observe: %s", e)
+
+    def _rel_digest(self, tid):
+        try:
+            def ask_fn(prompt, system):
+                return self.ai.ask(prompt, system=system, tier="strong", max_tokens=500, temperature=0.2,
+                                   timeout=25, humanize=False)
+            self.social.digest(tid, ask_fn, tagger=self._tag, min_new=self.cfg["rel_every"],
+                               ignore={str(self.my_pk)})
+        except Exception as e:
+            log.error("rel digest error: %s", e.__class__.__name__)
+
+    def _mentioned_uids(self, tid, text):
+        """أعضاء الكروب المذكورين بالنص (يوزر/اسم/لقب) — حتى يجيب البوت عن علاقاتهم."""
+        out = []
+        low = (text or "").lower()
+        if len(low) < 3:
+            return out
+        try:
+            members = [str(u.get("pk") or u.get("pk_id") or u.get("user_id") or "")
+                       for u in (self.threads.get(tid) or {}).get("users") or []]
+            aliases = {}
+            if self.memory is not None:
+                aliases = {str(u): a for u, a in self.memory.get_aliases(limit=60)}
+            for uid in members:
+                if not uid or uid == str(self.my_pk):
+                    continue
+                cands = [self.names.get(uid, ""), self._nick(uid), aliases.get(uid, "")]
+                for c in cands:
+                    c = (c or "").strip().lower()
+                    if len(c) >= 3 and c in low:
+                        out.append(uid)
+                        break
+        except Exception:
+            pass
+        return out[:6]
+
+    def _social_block(self, tid, uid, question, recent):
+        if not self.cfg.get("social", True):
+            return ""
+        present = []
+        for r in recent:
+            if len(r) > 4 and r[4] and not r[3] and str(r[4]) != str(self.my_pk):
+                present.append(str(r[4]))
+        present += self._mentioned_uids(tid, question)
+        blk = self.social.block(tid, uid, list(dict.fromkeys(present)), lambda u: self._who(u, self._uname(u)))
+        return blk
+
+    def _activity_block(self, tid):
+        """الأنشط آخر 7 أيام — يجاوب «مين اكثر واحد يحچي» وغيرها بدقة."""
+        try:
+            day0 = datetime.fromtimestamp(self.clock() - 7 * 86400).strftime("%Y-%m-%d")
+            rows = self._x("SELECT user_id, SUM(msg_count) c FROM g_activity_daily WHERE thread_id=? AND day>=? "
+                           "GROUP BY user_id ORDER BY c DESC LIMIT 5", (tid, day0), "all") or []
+            rows = [(u, c) for u, c in rows if str(u) != str(self.my_pk)]
+            if not rows:
+                return ""
+            return "الأنشط بالكروب آخر 7 أيام: " + "، ".join(f"{self._who(u, self._uname(u))} ({c} رسالة)" for u, c in rows)
+        except Exception:
+            return ""
+
+    def _presence_note(self, tid, uid):
+        """غياب/جديد: «رجع بعد 5 أيام»، «جديد بالكروب» — مثل الإنسان يلاحظ."""
+        try:
+            rows = self._x("SELECT ts FROM g_messages WHERE thread_id=? AND user_id=? AND is_bot=0 "
+                           "ORDER BY ts DESC LIMIT 2", (tid, str(uid)), "all") or []
+            total = (self._x("SELECT COUNT(*) FROM g_messages WHERE thread_id=? AND user_id=? AND is_bot=0",
+                             (tid, str(uid)), "one") or [0])[0]
+            notes = []
+            if len(rows) == 2 and rows[0][0] - rows[1][0] >= 3 * 86400:
+                notes.append(f"رجع بعد غياب {int((rows[0][0] - rows[1][0]) // 86400)} يوم")
+            if total <= 5:
+                notes.append("جديد تقريباً بالكروب (ما تعرفه زين بعد)")
+            return "، ".join(notes)
+        except Exception:
+            return ""
 
     def _rep_images(self, rep_item):
         """صورة الرسالة المردود عليها (إن وُجدت) كقائمة [(mime, bytes)] للذكاء؛ فشل = []."""
@@ -2127,6 +2254,7 @@ class GroupService:
         is_dest = self._is_dest(tid)
         if not is_dest:
             self._observe_edit(tid, item, uname)
+            self._observe_reactions(tid, item, iid, uid)       # الريأكشنات تجي متأخرة على رسالة انقرت قبل
         if iid in self._seen:
             return
         self._mark_seen(iid)
@@ -2144,8 +2272,11 @@ class GroupService:
             self._log_message(iid, tid, uid, uname, share, ts, False, observe=False)
             if ts >= self.start_ts - self.cfg["stale_grace"] and self._allowed_thread(tid):
                 self._maybe_reel(tid, item, uid, uname, ts)
+        rep_uid0 = str(rep.get("user_id") or "")
         if text:
-            self._log_message(iid, tid, uid, uname, text, ts, uid == self.my_pk, bool(rep))
+            self._log_message(iid, tid, uid, uname, text, ts, uid == self.my_pk, bool(rep), reply_to=rep_uid0 or None)
+            if uid != self.my_pk and not is_dest:
+                self._observe_social(tid, uid, text, rep_uid0)
         if uid == self.my_pk or not text:
             return
         if ts < self.start_ts - self.cfg["stale_grace"]:
@@ -2166,6 +2297,10 @@ class GroupService:
             if self.new_counter[tid] >= self.cfg["digest_every"]:
                 self.new_counter[tid] = 0
                 self._slow().submit(f"g:{tid}", self._digest, tid)
+            self.rel_counter[tid] += 1
+            if self.rel_counter[tid] >= self.cfg["rel_every"]:
+                self.rel_counter[tid] = 0
+                self._slow().submit(f"r:{tid}", self._rel_digest, tid)
 
         rep_id = str(rep.get("item_id") or "")
         rep_uid = str(rep.get("user_id") or "")
@@ -2235,6 +2370,7 @@ class GroupService:
         if q and self.memory is not None and re.sub(r"[\s!.؟?]+", " ", q).strip() in (
                 "انساني", "انسني", "انسى عني", "امسح معلوماتي", "امسح ذاكرتي", "امسح كل شي عني", "forget me"):
             self.memory.forget_user(uid)
+            self.social.forget_user(uid)
             self._reply("تمام، مسحت كل اللي أعرفه عنك. نبدي من جديد 🤍", tid, item)
             return
         if q and self.points_ui is not None:

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """أدوات مشتركة: قفل حول عميل انستا، ومنفّذ مهام يحافظ على ترتيب رسائل كل مستخدم."""
 
+import re
 import hashlib
 import logging
 import random
@@ -169,3 +170,44 @@ class KeyedExecutor:
 
     def shutdown(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+# ───────── ذكاء حسب السؤال: موديل أقوى للمعقد + بحث ويب للحقائق الحالية + وعي بالوقت
+import datetime as _dt  # noqa: E402
+
+_SMART_RE = re.compile(r"ليش|لماذا|كيف|اشرح|شرح|حلل|تحليل|قارن|مقارنة|الفرق|وضّح|وضح|فسّر|فسر|احسب|لخص|لخّص|رأيك|"
+                       r"انصحني|نصيحة|الأفضل|الافضل|افضل|why|how|explain|compare", re.I)
+_SEARCH_RE = re.compile(r"اخر |آخر |اخبار|أخبار|الاخبار|سعر|اسعار|أسعار|نتيجة|نتائج|مباراة|ماتش|جدول|طقس|درجة الحرارة|"
+                        r"موعد|متى |كم عمر|من هو|من هي|مين هو|مين هي|شنو يعني|ما هو|ما هي|ابحث|دوّر|دور لي|"
+                        r"latest|news|price|score|weather|who is|what is", re.I)
+
+
+def ai_plan(question, cfg=None, about_members=False):
+    """يرجع kwargs لـ ai.ask: tier/max_tokens/timeout/(search/think). الدردشة العادية سريعة، والمعقد/الحقائق أذكى."""
+    cfg = cfg or {}
+    q = (question or "").strip()
+    n = len(q)
+    base = {"tier": cfg.get("ai_tier", "fast"), "max_tokens": cfg.get("ai_max_tokens", 300)}
+    if not cfg.get("smart_mode", True) or n < 6:
+        return base
+    search = (not about_members) and n >= 8 and bool(_SEARCH_RE.search(q))
+    smart = search or n >= int(cfg.get("smart_min_chars", 90)) or (n >= 20 and bool(_SMART_RE.search(q)))
+    if not smart:
+        return base
+    plan = {"tier": "strong", "max_tokens": max(int(base["max_tokens"]), 420), "timeout": 16, "think": "low"}
+    if search:
+        plan["search"] = True
+    return plan
+
+
+_WD = ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
+
+
+def time_block(now, tz_offset=3):
+    """سطر وعي بالوقت (الموديل ما يعرف التاريخ/الساعة): اليوم والتاريخ والفترة."""
+    d = _dt.datetime.fromtimestamp(now, _dt.timezone(_dt.timedelta(hours=tz_offset)))
+    h = d.hour
+    part = ("بعد منتصف الليل" if h < 4 else "الفجر/الصبح الباكر" if h < 7 else "الصبح" if h < 12 else
+            "الظهر" if h < 15 else "العصر" if h < 18 else "المغرب" if h < 20 else "الليل")
+    return (f"الوقت الحين (بغداد): {_WD[d.weekday()]} {d.year}-{d.month:02d}-{d.day:02d} الساعة {h:02d}:{d.minute:02d} "
+            f"({part}). استعمله بشكل طبيعي (تحية/سياق) بدون ما تقول الساعة إلا لو انسأل.")

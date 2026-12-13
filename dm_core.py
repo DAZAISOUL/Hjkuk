@@ -36,7 +36,7 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
-from igcommon import TONE_GUARD, Dedup, VarDict  # noqa: E402
+from igcommon import TONE_GUARD, Dedup, VarDict, ai_plan, time_block  # noqa: E402
 import vision  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
@@ -1949,6 +1949,7 @@ class Bot:
         base = ((self.persona + "\n\n") if self.persona else "")
         if self.cfg.get("tone_guard", True):
             base += TONE_GUARD
+        base += "\n\n" + time_block(time.time(), self.cfg.get("tz_offset", 3))
         mem = self.memory
         if mem is None:
             return base or None
@@ -2016,6 +2017,9 @@ class Bot:
         norm_p = re.sub(r"[\s!.؟?]+", " ", prompt).strip()
         if mem is not None and norm_p in ("انساني", "انسني", "انسى عني", "امسح معلوماتي", "امسح ذاكرتي", "forget me"):
             mem.forget_user(c.uid)
+            soc = getattr(self.groups, "social", None)
+            if soc is not None:
+                soc.forget_user(c.uid)
             return self.send_text(c.thread_id, "تمام، مسحت كل اللي أعرفه عنك. نبدي من جديد 🤍")
         if mem is not None and norm_p.startswith("تذكر ") and len(norm_p) > 6:
             ok = mem.add_user_fact(c.uid, "dm", norm_p[5:])
@@ -2031,8 +2035,9 @@ class Bot:
             photo = self._recent_photo(c.uid)
             kw = {"images": [photo]} if photo else {}
             hist = mem.dm_recent(c.uid, 8) if mem is not None else []
-            ans = self.ai.ask(prompt, system=self._dm_system(c), history=hist,
-                              tier=self.cfg.get("ai_tier", "fast"), max_tokens=320, **kw)
+            plan = ai_plan(prompt, {"ai_tier": self.cfg.get("ai_tier", "fast"), "ai_max_tokens": 320,
+                                    "smart_mode": self.cfg.get("smart_mode", True)})
+            ans = self.ai.ask(prompt, system=self._dm_system(c), history=hist, **plan, **kw)
         except Exception:
             log.exception("ai ask")
         if not ans:
