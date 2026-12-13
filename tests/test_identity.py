@@ -44,6 +44,7 @@ class Persona(unittest.TestCase):
             ok(bad not in p, f"leftover male marker: {bad}")
         for fem in ("شابة عراقية", "بصيغة المؤنث", "مستقلة في التفكير", "تتفاعل ايجة"):
             ok(fem in p, fem)
+        ok("ايجة أو ايجه" in p and "لا تصحح أحداً" in p, "both spellings accepted, no correcting people")
         ok(len(p) < 14000, "persona size sane")
 
     def test_default_persona_and_guard_feminine(self):
