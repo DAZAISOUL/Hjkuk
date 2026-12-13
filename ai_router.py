@@ -15,6 +15,7 @@ ai_router.py — بوابة نماذج الذكاء (Gemini + أي مزوّد م
 مفتاح Gemini يُرسل بالهيدر x-goog-api-key وليس بالرابط حتى ما يتسرب للّوغ.
 """
 import base64
+import random
 import logging
 import os
 import re
@@ -88,6 +89,47 @@ def strip_help_offers(text):
         kept.pop()
     out = "".join(kept).strip()
     return out if out else text
+
+
+QUESTION_KEEP = 0.15      # نسبة الردود اللي يُسمح تنتهي بسؤال (الباقي ننحذف سؤال الختام)
+
+
+def _merge_sentences(text):
+    """جمل مع إلصاق الايموجي/الفراغات بالجملة اللي قبلها."""
+    out = []
+    for p in _SENT.findall(text):
+        if not p:
+            continue
+        if out and not re.search(r"\w", p):
+            out[-1] += p
+        elif p.strip():
+            out.append(p)
+    return out
+
+
+def limit_questions(text, keep=QUESTION_KEEP, rnd=random.random):
+    """يمنع «أسلوب المقابلة» (كل رد ينتهي بـ«شنو رايك؟/شلونك؟»):
+    أسئلة الختام تنحذف بنسبة 1-keep إذا قبلها جملة غير سؤال، وما يصير أكثر من سؤال واحد بالختام.
+    رد كله أسئلة يبقى أول سؤال بس. رد من جملة وحدة ما نلمسه."""
+    try:
+        parts = _merge_sentences(text)
+        if len(parts) < 2:
+            return text
+        isq = [bool(re.search(r"[؟?][^\w]*$", p.strip())) for p in parts]
+        if not any(isq):
+            return text
+        if all(isq):
+            return parts[0].strip()
+        n = len(parts)
+        i = n
+        while i > 0 and isq[i - 1]:
+            i -= 1                                   # بداية كتلة أسئلة الختام
+        if i == n:
+            return text                              # ما ينتهي بسؤال
+        end = i + 1 if rnd() < keep else i           # نادراً نخلي أول سؤال بالكتلة
+        return "".join(parts[:end]).strip() or text
+    except Exception:
+        return text
 
 
 def clean_reply(text):
@@ -191,6 +233,7 @@ class _RequestsHttp:
 class AIRouter:
     def __init__(self, keys_text=None, keys_path=None, env=None, clock=time.time, http=None):
         self.clock = clock
+        self.rng = random.Random()
         self.http = http
         self._cool = {}
         self._fails = {}
@@ -314,7 +357,7 @@ class AIRouter:
         return (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
     def ask(self, prompt, system=None, history=None, tier=None, max_tokens=400,
-            temperature=0.8, timeout=9, images=None):
+            temperature=0.8, timeout=9, images=None, humanize=True):
         """يرجّع نص الرد أو None. لا يرمي أبداً."""
         try:
             if not self.providers:
@@ -343,6 +386,8 @@ class AIRouter:
                         self._mark_fail(p, status)
                         continue
                     out = clean_reply(extract(r.json()))
+                    if out and humanize:
+                        out = limit_questions(out, rnd=self.rng.random)
                     if out:
                         self._mark_ok(p)
                         self._last_error = ""
