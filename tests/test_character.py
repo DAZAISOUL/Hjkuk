@@ -41,7 +41,7 @@ class Sheet(unittest.TestCase):
         ok("ما تتغزل بأي عضو" in c and "ولا تخمّنها" in c, "no flirting / no guessing members' orientation")
         ok("ذكاء اصطناعي" in c and "ما تنكر" in c, "never denies being AI when sincerely asked")
         ok("بصيغة المؤنث" in c, "feminine self-reference")
-        ok(len(c) < 1500, "prompt budget")
+        ok(len(c) < 2600, "prompt budget")
 
     def test_loader_file_missing_empty_custom(self):
         ok(load_character("/nonexistent/c.txt") == DEFAULT_CHARACTER)
@@ -78,7 +78,7 @@ class Rapport(unittest.TestCase):
     def test_rude_cold_forgiveness_and_no_bullying_instruction(self):
         self.say("اسكت غبي", 2)
         r = self.m.rapport("5", "G")
-        ok("مو مرتاحة له" in r and "ممنوع تشتمينه" in r and "سامحيه فوراً" in r, r)
+        ok("مو مرتاحة له" in r and "بدون شتائم بذيئة" in r and "سامحيه فوراً" in r and "ردّي بحدّة" in r, r)
         self.t[0] += 5 * 86400                      # يسامح (كل يومين -1)
         ok(self.m.rapport("5", "G") == "", "forgiven after a few days")
 

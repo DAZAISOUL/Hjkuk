@@ -36,7 +36,7 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
-from igcommon import TONE_GUARD, Dedup, VarDict, ai_plan, time_block, load_character, account_line  # noqa: E402
+from igcommon import Dedup, VarDict, ai_plan, time_block, load_character, account_line, tone_guard_text  # noqa: E402
 import vision  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
@@ -1952,7 +1952,7 @@ class Bot:
         if self.character:
             base += self.character + "\n\n"
         if self.cfg.get("tone_guard", True):
-            base += TONE_GUARD
+            base += tone_guard_text(self.cfg.get("tone_style", "bold"))
         base += "\n\n" + time_block(time.time(), self.cfg.get("tz_offset", 3))
         acct = account_line(self.my_username)
         if acct:

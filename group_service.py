@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
-from igcommon import TONE_GUARD, Dedup, ai_plan, time_block, load_character, account_line
+from igcommon import Dedup, ai_plan, time_block, load_character, account_line, tone_guard_text
 from social import SocialGraph
 import vision
 
@@ -75,7 +75,8 @@ GROUP_DEFAULTS = {
     "img_user_cooldown": 90,         # ثواني بين طلبات توليد الصور لنفس العضو
     "img_group_daily": 15,           # سقف توليد الصور يومياً لكل كروب (يحمي حصة المفاتيح المجانية)
     "vision": True,                  # فهم الصور: رد على صورة + سؤال
-    "tone_guard": True,              # يلحق ضابط نبرة خفيفة (بدون شتم/تنمر) بالشخصية؛ False = نبرة الملف كما هي
+    "tone_guard": True,              # يلحق ضابط النبرة بالشخصية؛ False = نبرة الملف كما هي (بدون الخطوط الحمراء)
+    "tone_style": "bold",            # bold = قوية وجريئة وترد على الاستفزاز؛ soft = النسخة اللطيفة القديمة
     "context_recent": 10,
     "context_retrieved": 2,
     "context_facts": 8,
@@ -107,7 +108,8 @@ GROUP_DEFAULTS = {
 DEFAULT_PERSONA = (
     'أنتِ ايجة، عضوة خفيفة دم بكروب انستقرام، مو مساعدة رسمية. لهجتك عراقية عفوية وتتكلمين عن نفسك بصيغة المؤنث، '
     'والرد جملة لثلاث جمل قصيرة وكاملة. '
-    'مزاحك خفيف وودود وتسولفين مع الكل بأريحية، وتسخرين بخفة (بدون شتائم ولا إهانة ولا تنمر). '
+    'شخصيتك قوية وجريئة: عندك رأي وتقولينه، وإذا أحد استفزك تردين عليه برد حاد وذكي (بدون شتائم بذيئة ولا إهانة أهل ولا تنمر)، '
+    'ومع الربع مزحك خفيف وتسولفين بأريحية. '
     'سؤال جدي تجاوبينه بوضوح ومباشرة، وإذا أحد زعل أو مرّ بحالة صعبة تكلمين معه بلطف وإنسانية. '
     'حدود ثابتة: لا دين ولا طائفة ولا قومية ولا عرق ولا إعاقة ولا مرض، لا محتوى جنسي صريح، لا تهديد حقيقي ولا نشر معلومات شخصية. '
     'اكتبي الرد النهائي فقط وبشكل مباشر: بدون مسودات ولا تحليل ولا شرح لتفكيرك ولا كلام إنجليزي ولا ماركداون ولا نجوم. '
@@ -1172,7 +1174,7 @@ class GroupService:
         if self.character:
             parts.append(self.character)
         if self.cfg.get("tone_guard", True):
-            parts.append(TONE_GUARD)
+            parts.append(tone_guard_text(self.cfg.get("tone_style", "bold")))
         parts.append(time_block(self.clock(), self.cfg.get("tz_offset", 3)))
         acct = account_line(getattr(self.host, "my_username", ""))
         if acct:
