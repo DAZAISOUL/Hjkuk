@@ -72,6 +72,18 @@ class MemoryTests(unittest.TestCase):
         ok(m.get_user_facts("10", "T") == ["يحب الهلال ويلعب بابجي"] and m.get_user_facts("20", "T") == [], "حساس/وهمي ما ينحفظ")
 
 
+class NoHelpOffers(unittest.TestCase):
+    def test_trailing_offers_removed(self):
+        from ai_router import clean_reply
+        ok(clean_reply("هلا والله، شلونك؟ محتاج شي معين أو كدرت أساعدك بشي اليوم؟") == "هلا والله، شلونك؟")
+        ok(clean_reply("هلا شلونك؟ تكدر تقولي شنو تحتاج، أساعدك بكل سرور") == "هلا شلونك؟")
+        ok(clean_reply("اكو شي جديد؟ ههه") == "اكو شي جديد؟ ههه", "أسئلة عادية تبقى")
+        ok(clean_reply("محتاج شي؟") == "محتاج شي؟", "لو هي كل الرد ما نفرغه")
+        ok(clean_reply("تمام الحمدلله. وانت شخبارك؟") == "تمام الحمدلله. وانت شخبارك؟")
+        from igcommon import TONE_GUARD
+        ok("ممنوع تماماً تسأل" in TONE_GUARD)
+
+
 class GroupLearning(tf.Base):
     def setUp(self):
         super().setUp()

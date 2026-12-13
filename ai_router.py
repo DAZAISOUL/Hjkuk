@@ -68,6 +68,26 @@ def trim_cut_sentence(text):
     return text[:cut + 1].strip() if cut >= len(text) * 0.4 else text
 
 
+# جمل «عرض المساعدة» اللي تنحط بآخر الرد (محتاج شي؟ أساعدك؟…): ما نريدها
+_OFFER = re.compile(
+    r"(محتاج|تحتاج|تحتاجين|تريد|تبي|تبغي|تبغى)\s*(مني\s*)?(شي|شيء|شئ|أي\s*شي|اي\s*شي|مساعد|خدم)|"
+    r"(أ|ا)?(ك?د(ر|رت)|أقدر|اقدر|ممكن|تكدر\s*(اخليني|خليني)?|خلني|خليني)\s*(أ|ا)ساعد|"
+    r"(أ|ا)ساعدك|(أ|ا)خدمك|شي\s*(أ|ا)سويلك|شنو\s*(أ|ا)سوي\s*لك|how can i help|need anything|anything i can help",
+    re.I)
+_SENT = re.compile(r"[^.!؟?\n…]+[.!؟?…]*|\n")
+
+
+def strip_help_offers(text):
+    """يحذف جمل عرض المساعدة اللي بآخر الرد (مثل: «محتاج شي معين أو أساعدك بشي؟»)، ويترك الباقي.
+    ما يحذف لو هي كل الرد (يعني المستخدم سأل عنها فعلاً)."""
+    parts = [p for p in _SENT.findall(text) if p.strip()]
+    kept = list(parts)
+    while len(kept) > 1 and _OFFER.search(kept[-1]):
+        kept.pop()
+    out = "".join(kept).strip()
+    return out if out else text
+
+
 def clean_reply(text):
     """يشيل ماركداون/نجوم وبادئة اسم البوت وتفكير النموذج المسرّب."""
     if not text:
@@ -80,7 +100,7 @@ def clean_reply(text):
     t = t.strip("\"'“” \n")
     t = _BOT_PREFIX.sub("", t)
     t = re.sub(r"\n{3,}", "\n\n", t)
-    return t.strip()
+    return strip_help_offers(t.strip()).strip()
 
 
 _SECRET_PATTERNS = [
