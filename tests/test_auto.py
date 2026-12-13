@@ -38,15 +38,15 @@ class Auto(tg.Base):
         self.make(cfg={"auto_chance": 1.0}, ai=ai)
         self.say("a1", "201", "شنو رايكم بالمباراة اليوم")
         ok(not ai.calls, "off by default")
-        self.say("a2", "202", "اوليفر تكلم")                     # مو أدمن
+        self.say("a2", "202", "ايجة تكلم")                     # مو أدمن
         ok("للأدمن" in self.cl.sent[-1]["text"] and not self.svc._auto_on("G1"))
-        self.say("a3", "100", "اوليفر تكلم")                     # الأدمن = حساب البوت نفسه مستثنى؛ نستعمل 201 كأدمن
+        self.say("a3", "100", "ايجة تكلم")                     # الأدمن = حساب البوت نفسه مستثنى؛ نستعمل 201 كأدمن
         # ثبّت 201 أدمن
-        self.svc.process_threads([self.thread([self.item("a4", "201", "اوليفر تكلم")], admins=("100", "201"))])
+        self.svc.process_threads([self.thread([self.item("a4", "201", "ايجة تكلم")], admins=("100", "201"))])
         ok(self.svc._auto_on("G1"), "admin enabled")
 
     def _enable(self):
-        self.svc.process_threads([self.thread([self.item("e1", "201", "اوليفر تكلم")], admins=("100", "201"))])
+        self.svc.process_threads([self.thread([self.item("e1", "201", "ايجة تكلم")], admins=("100", "201"))])
         ok(self.svc._auto_on("G1"))
         self.cl.sent.clear()
 
@@ -71,7 +71,7 @@ class Auto(tg.Base):
         self.say("g2", "202", "https://instagram.com/p/abc")
         self.say("g3", "202", "ok")
         ok(not ai.calls, "commands/links/short ignored")
-        self.svc.process_threads([self.thread([self.item("g4", "201", "اوليفر اسكت", off=5)], admins=("100", "201"))])
+        self.svc.process_threads([self.thread([self.item("g4", "201", "ايجة اسكت", off=5)], admins=("100", "201"))])
         self.adv(100)
         self.say("g5", "202", "كلام عادي صار هسه", off=9)
         ok(not ai.calls, "off again")

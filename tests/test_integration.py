@@ -195,9 +195,9 @@ def main():
     out = say(bot, cl, "201", "ali", "اسأل سؤال ثاني")
     check(eco.balance("201") == b0 and any(v in joined(out) for v in dm_core.M.variants("ai_fail")), "ai failure: no charge, error shown")
 
-    # أمر اوليفر + أمر نقاط بالدايركت
-    out = say(bot, cl, "201", "ali", "اوليفر متجر")
-    check("الرتب والمستويات" in joined(out), "oliver prefix to points")
+    # أمر ايجة + أمر نقاط بالدايركت
+    out = say(bot, cl, "201", "ali", "ايجة متجر")
+    check("الرتب والمستويات" in joined(out), "ayja prefix to points")
 
     # معلومات انستا تنخصم عند النجاح فقط
     eco.admin_grant("201", 200)
@@ -221,7 +221,7 @@ def main():
     b0 = eco.balance("202")
     bot.poll_once()
     check(eco.balance("202") == b0 + 2, "group chat earns 2 (%d->%d)" % (b0, eco.balance("202")))
-    msg2 = dict(msg, item_id="g2", text="اوليفر نقاطي", timestamp=int(time.time() * 1e6) + 2000)
+    msg2 = dict(msg, item_id="g2", text="ايجة نقاطي", timestamp=int(time.time() * 1e6) + 2000)
     cl.inbox[0]["items"] = [msg2]
     bot.poll_once()
     check(any("مستواك" in s["text"] for s in cl.sent), "group points command answered")

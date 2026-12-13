@@ -103,10 +103,10 @@ class GroupPrompt(tg.Base):
         ok(self.svc.character == DEFAULT_CHARACTER or self.svc.character, "loaded")
         s = self.svc._build_system("G1", "هلا", "201", "ana", None)
         ok("ثنائية الميول" in s and "تحب:" in s, "sheet in prompt")
-        self.svc.process_threads([self.thread([self.item("m1", "201", "اوليفر اسكت يا غبي")])])
+        self.svc.process_threads([self.thread([self.item("m1", "201", "ايجة اسكت يا غبي")])])
         ok("مو مرتاحة له" in ai.calls[-1]["system"], ai.calls[-1]["system"][-600:])
         ai.calls.clear()
-        self.svc.process_threads([self.thread([self.item("m2", "202", "اوليفر هلا", off=1)])])
+        self.svc.process_threads([self.thread([self.item("m2", "202", "ايجة هلا", off=1)])])
         ok("مو مرتاحة له" not in ai.calls[-1]["system"], "rapport is per member")
 
     def test_character_disabled_by_empty_file(self):

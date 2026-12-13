@@ -82,7 +82,7 @@ def earning_rules():
     clk.adv(60)
     check(e.earn_chat("1", "a", txt, "t", "m3") == 0, "duplicate text")
     check(e.earn_chat("1", "a", "قصير", "t", "m4") == 0, "short")
-    check(e.earn_chat("1", "a", "اوليفر شنو رأيك بالموضوع هذا كله", "t", "m5") == 0, "command not earning")
+    check(e.earn_chat("1", "a", "ايجة شنو رأيك بالموضوع هذا كله", "t", "m5") == 0, "command not earning")
     check(e.earn_chat("1", "a", "http://spam.example.com رابط طويل جداً جداً هنا", "t", "m6") == 0, "url")
     got = 0
     for i in range(60):

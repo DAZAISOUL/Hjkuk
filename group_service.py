@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-group_service.py — خدمة الكروبات (Oliver) كفئة قابلة للاستيراد والاختبار:
+group_service.py — خدمة الكروبات (ايجة) كفئة قابلة للاستيراد والاختبار:
   • تصويت على طلبات الانضمام (علني + سري بالخاص) مع نصاب (vote_quorum) وجولات وتمديدات
-  • مساعد ذكاء "اوليفر" (ذاكرة، ألقاب، شخصية) — بالنقاط عبر economy اختياري
+  • مساعدة ذكاء "ايجة" (ذاكرة، ألقاب، شخصية) — بالنقاط عبر economy اختياري
   • إدارة: قائمة سوداء، إعادة إضافة مجدولة، رصد تعديل الرسائل، خمول، تقرير تفاعل
 
 لا يعتمد على instagrapi مباشرة: كل شي عبر host.cl (نسخة آمنة للخيوط).
@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
-from igcommon import TONE_GUARD, Dedup, ai_plan, time_block, load_character
+from igcommon import TONE_GUARD, Dedup, ai_plan, time_block, load_character, account_line
 from social import SocialGraph
 import vision
 
@@ -69,7 +69,7 @@ GROUP_DEFAULTS = {
     "auto_accept_followers": True,   # طلبات الانضمام: اللي يتابع حساب المالك يُقبل تلقائياً (البقية تصويت)
     "follow_page_size": 20,          # عدد الأسماء بصورة القائمة الواحدة
     "bot_display_name": "ايجة",
-    "trigger_words": ["ايجة", "ايجه", "ayja", "اوليفر", "أوليفر", "oliver"],   # الأخيرة اسم قديم (توافق)
+    "trigger_words": ["ايجة", "ايجه", "ayja"],
     "persona_path": "persona.txt",
     "character_path": "character.txt",   # ذوق/ميول/حدود الشخصية (يحب/يكره) — ملف فاضي = بدون
     "img_user_cooldown": 90,         # ثواني بين طلبات توليد الصور لنفس العضو
@@ -273,13 +273,15 @@ class GroupService:
         self.rng = random.Random()
         env = self.cfg.get("env")
         env = os.environ if env is None else env
-        if not self.cfg.get("log_thread_id") and env.get("OLIVER_LOG_THREAD_ID"):
-            self.cfg["log_thread_id"] = env["OLIVER_LOG_THREAD_ID"].strip()
-        if not self.cfg.get("media_thread_id") and env.get("OLIVER_MEDIA_THREAD_ID"):
-            self.cfg["media_thread_id"] = env["OLIVER_MEDIA_THREAD_ID"].strip()
-        if not self.cfg.get("messages_thread_id") and env.get("OLIVER_MESSAGES_THREAD_ID"):
-            self.cfg["messages_thread_id"] = env["OLIVER_MESSAGES_THREAD_ID"].strip()
-        if not self.cfg.get("inactivity_autokick") and env.get("OLIVER_INACTIVITY_AUTOKICK", "").strip() == "1":
+        def _ev(name):                       # AYJA_* أولاً؛ OLIVER_* اسم قديم للمتغيرات (يبقى شغّال لحتى ما تنكسر إعدادات Railway)
+            return (env.get("AYJA_" + name) or env.get("OLIVER_" + name) or "").strip()
+        if not self.cfg.get("log_thread_id") and _ev("LOG_THREAD_ID"):
+            self.cfg["log_thread_id"] = _ev("LOG_THREAD_ID")
+        if not self.cfg.get("media_thread_id") and _ev("MEDIA_THREAD_ID"):
+            self.cfg["media_thread_id"] = _ev("MEDIA_THREAD_ID")
+        if not self.cfg.get("messages_thread_id") and _ev("MESSAGES_THREAD_ID"):
+            self.cfg["messages_thread_id"] = _ev("MESSAGES_THREAD_ID")
+        if not self.cfg.get("inactivity_autokick") and _ev("INACTIVITY_AUTOKICK") == "1":
             self.cfg["inactivity_autokick"] = True
         self.db, self.lock, self.clock = db, db_lock, clock
         self.ai, self.eco, self.points_ui = ai, eco, points_ui
@@ -1172,6 +1174,9 @@ class GroupService:
         if self.cfg.get("tone_guard", True):
             parts.append(TONE_GUARD)
         parts.append(time_block(self.clock(), self.cfg.get("tz_offset", 3)))
+        acct = account_line(getattr(self.host, "my_username", ""))
+        if acct:
+            parts.append(acct)
         for extra in (self._style_from_db(tid), self._mem_card(tid)):
             if extra:
                 parts.append(extra)

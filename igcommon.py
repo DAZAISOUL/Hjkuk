@@ -201,6 +201,12 @@ def ai_plan(question, cfg=None, about_members=False):
     return plan
 
 
+def account_line(username):
+    """سطر حساب البوت للبرومبت: اليوزر الحقيقي ياخذه من الحساب نفسه (مو من ملف الشخصية) مع تنبيه إنه مو اسمها."""
+    u = str(username or "").strip().lstrip("@")
+    return f"حسابك الحقيقي على انستقرام: @{u} (هذا اليوزر بس، اسمك ايجة)." if u else ""
+
+
 _WD = ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
 
 

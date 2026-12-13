@@ -91,7 +91,7 @@ class GroupTests(tf.Base):
         self.svc.eco, self.svc.points_ui = self.eco, PointsUI(self.eco, brand="@b")
 
     def test_points_card_then_text(self):
-        self.say("اوليفر نقاطي", uid="201")
+        self.say("ايجة نقاطي", uid="201")
         ok(len(self.sent) == 1 and self.sent[0][1]["title"] == "مستواك" and self.sent[0][2] == "201", self.sent)
         ok(any("مستواك" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
 
@@ -99,7 +99,7 @@ class GroupTests(tf.Base):
         def boom(*a, **k):
             raise ValueError("x")
         self.host.send_spec_card = boom
-        self.say("اوليفر نقاطي", uid="202")
+        self.say("ايجة نقاطي", uid="202")
         ok(any("مستواك" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
 
     def test_speaker_block_separates_people(self):
@@ -132,9 +132,9 @@ class GroupTests(tf.Base):
         self.svc.ai = type("A", (), {"available": lambda s: True, "ask": lambda s, *a, **k: "x"})()
         self.host.heavy = Ex()
         self.svc.eco = None
-        self.say("اوليفر شنو اخبارك اليوم", uid="201")
+        self.say("ايجة شنو اخبارك اليوم", uid="201")
         self.T[0] += 30
-        self.say("اوليفر وانت شلونك بعد", uid="202")
+        self.say("ايجة وانت شلونك بعد", uid="202")
         ok(keys == ["g:G1:201", "g:G1:202"], keys)
         called = []
         self.cl.user_info = lambda pk: called.append(pk) or type("I", (), {"username": "u", "full_name": "n"})()

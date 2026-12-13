@@ -139,32 +139,32 @@ class GroupVision(tg.Base):
         ai = VAI()
         photo = {"item_id": "p1", "user_id": "202", "item_type": "media",
                  "media": {"image_versions2": {"candidates": [{"url": "https://x/a.jpg", "width": 800}]}}}
-        self.go(ai, "اوليفر شنو هاي", rep=photo)
+        self.go(ai, "ايجة شنو هاي", rep=photo)
         ok(ai.asks and ai.asks[0][3].get("images") == [("image/jpeg", b"JPG:https://x/a.jpg")], ai.asks)
 
     def test_image_command_group_theme_and_limits(self):
         ai = VAI()
-        sent = self.go(ai, "اوليفر انشئ صورة تمثل الاعضاء")
+        sent = self.go(ai, "ايجة انشئ صورة تمثل الاعضاء")
         ok(len(sent) == 1 and sent[0][1][:2] == b"\xff\xd8", "jpeg sent")
         ok("ana" in ai.gens[0][0] or "عدة" in ai.gens[0][0] or "أعضاء" in ai.gens[0][0], ai.gens[0][0])
         # كولداون: طلب ثاني فوراً ما يولّد
-        self.svc.process_threads([self.thread([self.item("m2", "201", "اوليفر ارسم صورة قطة", off=1)])])
+        self.svc.process_threads([self.thread([self.item("m2", "201", "ايجة ارسم صورة قطة", off=1)])])
         ok(len(ai.gens) == 1, "cooldown")
         ok("استنى" in self.cl.sent[-1]["text"], self.cl.sent[-1]["text"])
 
     def test_image_fail_message_and_no_cooldown_burn(self):
         ai = VAI(gen=False)
-        sent = self.go(ai, "اوليفر سوي صورة قطة")
+        sent = self.go(ai, "ايجة سوي صورة قطة")
         ok(not sent and "ما كدرت" in self.cl.sent[-1]["text"], self.cl.sent)
         ai.gen = True
-        self.svc.process_threads([self.thread([self.item("m2", "201", "اوليفر سوي صورة قطة", off=1)])])
+        self.svc.process_threads([self.thread([self.item("m2", "201", "ايجة سوي صورة قطة", off=1)])])
         ok(len(ai.gens) == 2, "failed gen doesn't burn cooldown")
 
     def test_edit_only_own_photo(self):
         ai = VAI()
         photo = {"item_id": "p1", "user_id": "202", "item_type": "media",
                  "media": {"image_versions2": {"candidates": [{"url": "https://x/a.jpg", "width": 800}]}}}
-        self.go(ai, "اوليفر ارسم صورة بنفس الستايل", rep=photo, uid="201")
+        self.go(ai, "ايجة ارسم صورة بنفس الستايل", rep=photo, uid="201")
         ok(ai.gens and not ai.gens[0][1], "other's photo not used")
 
 

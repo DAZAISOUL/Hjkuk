@@ -423,7 +423,7 @@ class Economy:
     @staticmethod
     def is_bot_cmd(text):
         t = (text or "").strip()
-        return t.startswith((".", "/", "!")) or t.split(" ")[0] in ("ايجة", "ايجه", "إيجة", "إيجه", "اوليفر", "أوليفر")
+        return t.startswith((".", "/", "!")) or t.split(" ")[0] in ("ايجة", "ايجه", "إيجة", "إيجه")
 
     def earn_reply(self, author_pk, replier_pk, item_id):
         """النقاط تروح لصاحب الرسالة اللي انرد عليها (محبوبية)."""

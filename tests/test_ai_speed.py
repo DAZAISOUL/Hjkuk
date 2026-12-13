@@ -58,7 +58,7 @@ check(router(h).ask("x") == "الرد الحقيقي", "thought part skipped")
 # leaked reasoning stripped; fully leaked → fails over to None
 h = Http(reply("Okay, let me think.\nWait, too long.\nDraft: شبيك حامي؟ لا يطكلك فيوز."))
 check(router(h).ask("x") == "شبيك حامي؟ لا يطكلك فيوز.", "leak stripped")
-h = Http(reply('Wait, the user said "ابن الكلب". Oliver shouldn'))
+h = Http(reply('Wait, the user said "ابن الكلب". Ayja shouldn'))
 ai = router(h)
 check(ai.ask("x") is None and "empty" in ai.last_error(), "fully leaked reply is rejected")
 

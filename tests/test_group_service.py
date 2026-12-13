@@ -492,7 +492,7 @@ class AITests(Base):
     def test_trigger_charge_reply_and_hooks(self):
         eco, ai = FakeEco(), FakeAI(["اهلا بيك"])
         self.make(eco=eco, ai=ai)
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر شلونك")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة شلونك")])])
         ok(eco.kinds("charge") == [("charge", "201", "ai_group", "q1")])
         ok(self.cl.sent[-1]["text"] == "اهلا بيك" and self.cl.sent[-1]["reply"] == "q1")
         ok(self.host.executor.keys == ["g:G1:201"])
@@ -501,27 +501,27 @@ class AITests(Base):
     def test_hamza_variant_and_owner_exempt(self):
         eco, ai = FakeEco(), FakeAI(["a", "b"])
         self.make(eco=eco, ai=ai)
-        self.svc.process_threads([self.thread([self.item("q2", "900", "أوليفر لخص"), self.item("q1", "201", "أوليفر هلا")])])
+        self.svc.process_threads([self.thread([self.item("q2", "900", "ايجة لخص"), self.item("q1", "201", "ايجة هلا")])])
         ok([c[1] for c in eco.kinds("charge")] == ["201"])
         ok(len(ai.calls) == 2)
 
     def test_insufficient_balance_notice_once(self):
         eco, ai = FakeEco(bal=3), FakeAI(["x"])
         self.make(eco=eco, ai=ai)
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر هلا")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة هلا")])])
         ok(ai.calls == [] and "رصيدك ما يكفي" in self.cl.sent[-1]["text"] and "يومي" in self.cl.sent[-1]["text"])
         n = len(self.cl.sent)
         self.adv(5)
-        self.svc.process_threads([self.thread([self.item("q2", "201", "اوليفر هلا ثاني")])])
+        self.svc.process_threads([self.thread([self.item("q2", "201", "ايجة هلا ثاني")])])
         ok(len(self.cl.sent) == n, "notice rate limited")
         self.adv(700)
-        self.svc.process_threads([self.thread([self.item("q3", "201", "اوليفر هلا ثالث")])])
+        self.svc.process_threads([self.thread([self.item("q3", "201", "ايجة هلا ثالث")])])
         ok(len(self.cl.sent) == n + 1)
 
     def test_refund_when_generation_fails(self):
         eco, ai = FakeEco(), FakeAI([])
         self.make(eco=eco, ai=ai)
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر هلا")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة هلا")])])
         ok(eco.kinds("refund") == [("refund", "201", "q1")] and eco.bal == 100)
         ok("ما وصلني رد" in self.cl.sent[-1]["text"])
 
@@ -529,7 +529,7 @@ class AITests(Base):
         ex = Deferred()
         eco, ai = FakeEco(), FakeAI(["رد"])
         self.make(eco=eco, ai=ai, ex=ex)
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر هلا")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة هلا")])])
         ok(len(ex.jobs) == 1 and ex.jobs[0][0] == "g:G1:201" and ai.calls == [] and self.cl.sent == [])
         ex.run()
         ok(len(ai.calls) == 1 and self.cl.sent[-1]["text"] == "رد")
@@ -546,7 +546,7 @@ class AITests(Base):
                 return "رصيدك 5 نقاط" if text == "نقاطي" else None
         ui = UI()
         self.make(eco=eco, ai=ai, points_ui=ui)
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر نقاطي")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة نقاطي")])])
         ok(ui.calls == [("201", "ana", "نقاطي", "group")] and self.cl.sent[-1]["text"] == "رصيدك 5 نقاط")
         ok(ai.calls == [] and eco.kinds("charge") == [])
         # رسالة عادية → earn_chat ؛ رد على عضو ثاني → earn_reply
@@ -564,20 +564,20 @@ class AITests(Base):
         ai = FakeAI(["ذكاء"])
         self.make(ai=ai)
         self.svc.process_threads([self.thread([self.item("a0", "202", "رسالة تعريف بالكروب كلها")])])
-        self.svc.process_threads([self.thread([self.item("a1", "201", "اوليفر لقب @bob ابو الشباب")])])
+        self.svc.process_threads([self.thread([self.item("a1", "201", "ايجة لقب @bob ابو الشباب")])])
         ok(self.svc.memory.get_alias("202") == "ابو الشباب")
-        self.svc.process_threads([self.thread([self.item("a2", "201", "اوليفر تذكر الاجتماع الخميس")])])
+        self.svc.process_threads([self.thread([self.item("a2", "201", "ايجة تذكر الاجتماع الخميس")])])
         ok(any("الاجتماع الخميس" in f for f in self.svc.memory.get_facts("G1")))
-        self.svc.process_threads([self.thread([self.item("a3", "201", "اوليفر ايقاف")])])
+        self.svc.process_threads([self.thread([self.item("a3", "201", "ايجة ايقاف")])])
         ok("للأدمن بس" in self.cl.sent[-1]["text"])
-        self.svc.process_threads([self.thread([self.item("a4", "900", "اوليفر ايقاف")])])
+        self.svc.process_threads([self.thread([self.item("a4", "900", "ايجة ايقاف")])])
         ok("تم إيقاف" in self.cl.sent[-1]["text"])
         n = len(ai.calls)
-        self.svc.process_threads([self.thread([self.item("a5", "201", "اوليفر شلون الجو")])])
+        self.svc.process_threads([self.thread([self.item("a5", "201", "ايجة شلون الجو")])])
         ok(len(ai.calls) == n)
-        self.svc.process_threads([self.thread([self.item("a6", "201", "اوليفر نشاط")])])
+        self.svc.process_threads([self.thread([self.item("a6", "201", "ايجة نشاط")])])
         ok("تحليل تفاعل" in self.cl.sent[-1]["text"])
-        self.svc.process_threads([self.thread([self.item("a7", "900", "اوليفر تشغيل")])])
+        self.svc.process_threads([self.thread([self.item("a7", "900", "ايجة تشغيل")])])
         ok("تم تشغيل" in self.cl.sent[-1]["text"])
 
     def test_digest_triggered_via_executor(self):
@@ -673,7 +673,7 @@ class RestartAndObserveTests(Base):
     def test_no_replay_after_restart(self):
         ai = FakeAI(["مرة وحدة", "ثانية"])
         self.make(ai=ai, eco=FakeEco())
-        th = self.thread([self.item("q1", "201", "اوليفر هلا")])
+        th = self.thread([self.item("q1", "201", "ايجة هلا")])
         self.svc.process_threads([th])
         n_sent, n_ai = len(self.cl.sent), len(ai.calls)
         svc2 = GroupService(self.host, {"env": {}, "persona_path": "/x", "reply_delay": 0}, self.db, self.lock,
@@ -686,13 +686,13 @@ class RestartAndObserveTests(Base):
     def test_stale_messages_logged_not_answered(self):
         ai = FakeAI(["x"])
         self.make(ai=ai)
-        self.svc.process_threads([self.thread([self.item("o1", "201", "اوليفر قديمة", off=-3600)])])
+        self.svc.process_threads([self.thread([self.item("o1", "201", "ايجة قديمة", off=-3600)])])
         ok(ai.calls == [] and self.db.execute("SELECT COUNT(*) FROM g_messages").fetchone()[0] == 1)
 
     def test_bot_own_items_ignored_and_login_error_propagates(self):
         ai = FakeAI(["x"])
         self.make(ai=ai)
-        self.svc.process_threads([self.thread([self.item("b1", "100", "اوليفر مني")])])
+        self.svc.process_threads([self.thread([self.item("b1", "100", "ايجة مني")])])
         ok(ai.calls == [])
         self.cl.fail["direct_send"] = LoginReq("login_required")
         with self.assertRaises(LoginReq):
@@ -722,10 +722,10 @@ class RestartAndObserveTests(Base):
     def test_disabled_and_allowed_threads(self):
         ai = FakeAI(["x"])
         self.make(ai=ai, cfg={"allowed_thread_ids": ["OTHER"]})
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر هلا")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة هلا")])])
         ok(ai.calls == [])
         self.make(ai=ai, cfg={"enabled": False})
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر هلا")])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة هلا")])])
         self.svc.tick()
         ok(ai.calls == [] and self.cl.sent == [])
 

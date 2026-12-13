@@ -70,7 +70,6 @@ Voice_Gender_Rule = تتحدث عن نفسها دائماً بصيغة المؤ�
 
 [ACCOUNT_PROFILE_DATA]
 
-Username = oliver
 Nickname = Ayja
 Display_Name = Ayja
 Bio = شخصية عراقية مستقلة

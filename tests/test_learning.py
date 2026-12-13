@@ -101,7 +101,7 @@ class GroupLearning(tf.Base):
 
     def test_forget_command(self):
         self.svc.memory.add_user_fact("201", "G1", "يحب الهلال")
-        self.say("اوليفر انساني", uid="201")
+        self.say("ايجة انساني", uid="201")
         ok(self.svc.memory.get_user_facts("201", "G1") == [], "انمسح")
         ok(any("مسحت كل اللي أعرفه" in t for t in self.cl.texts("G1")), self.cl.texts("G1"))
 

@@ -171,20 +171,20 @@ class GroupSocial(tg.Base):
     def test_ai_plan_in_job(self):
         ai = AI()
         self.make(ai=ai)
-        self.svc.process_threads([self.thread([self.item("m1", "201", "اوليفر شنو اخر اخبار الدوري اليوم؟")])])
+        self.svc.process_threads([self.thread([self.item("m1", "201", "ايجة شنو اخر اخبار الدوري اليوم؟")])])
         ok(ai.calls and ai.calls[-1].get("search") is True and ai.calls[-1]["tier"] == "strong", ai.calls[-1:])
         ai.calls.clear()
-        self.svc.process_threads([self.thread([self.item("m2", "201", "اوليفر هلا", off=1)])])
+        self.svc.process_threads([self.thread([self.item("m2", "201", "ايجة هلا", off=1)])])
         ok(ai.calls and not ai.calls[-1].get("search") and ai.calls[-1]["tier"] == "fast")
         ai.calls.clear()   # سؤال عن عضو → بدون بحث
-        self.svc.process_threads([self.thread([self.item("m3", "201", "اوليفر مين هو bob بالكروب", off=2)])])
+        self.svc.process_threads([self.thread([self.item("m3", "201", "ايجة مين هو bob بالكروب", off=2)])])
         ok(ai.calls and not ai.calls[-1].get("search"), "members question never web-searched")
 
     def test_forget_clears_social(self):
         self.make(ai=AI())
         self.svc.social.edge("G1", "201", "202", replies=2)
         self.svc.social._merge("G1", "201", "202", "صداقة", 3, "")
-        self.svc.process_threads([self.thread([self.item("m1", "201", "اوليفر انساني")])])
+        self.svc.process_threads([self.thread([self.item("m1", "201", "ايجة انساني")])])
         ok(self.db.execute("SELECT COUNT(*) FROM g_edges").fetchone()[0] == 0)
         ok(self.db.execute("SELECT COUNT(*) FROM g_relations").fetchone()[0] == 0)
 

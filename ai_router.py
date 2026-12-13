@@ -35,7 +35,7 @@ _CODE_FENCE = re.compile(r"```.*?```", re.S)
 _MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
 _MD_UNDER = re.compile(r"__(.+?)__")
 _MD_ITALIC = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
-_BOT_PREFIX = re.compile(r"^(ايجة|ايجه|إيجة|إيجه|Ayja|أوليفر|اوليفر|Oliver)\s*[:،\-]\s*", re.I)
+_BOT_PREFIX = re.compile(r"^(ايجة|ايجه|إيجة|إيجه|Ayja)\s*[:،\-]\s*", re.I)
 
 
 _ANSWER_MARK = re.compile(
@@ -44,7 +44,7 @@ _ANSWER_MARK = re.compile(
 _META_LINE = re.compile(
     r"(?i)^[ \t>*#\-\d.)]*(?:wait|hmm+|okay|ok[,.]|let me|let's|lets|the user|user (?:said|asked|wants)|"
     r"i (?:should|need|will|must|can|think)|actually|note:|thinking|constraints?|check(?:ing)?|"
-    r"option\s*\d|oliver (?:should|is|needs)|keep it|make it|too long|shorter|persona|draft|so,|but |now,)")
+    r"option\s*\d|ayja (?:should|is|needs)|keep it|make it|too long|shorter|persona|draft|so,|but |now,)")
 _LATIN = re.compile(r"[A-Za-z]")
 _ARABIC = re.compile(r"[\u0600-\u06FF]")
 

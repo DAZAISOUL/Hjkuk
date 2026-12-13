@@ -8,7 +8,7 @@
   🎵 تيك <يوزر>  /  📷 انستا <يوزر>    ← معلومات الحساب + حالته + قوائم المتابعين
   🔒 كل شي مشروط بمتابعة حساب المالك (follow_username) + حساب البوت نفسه (بالمعرّف، يشتغل حتى لو تغيّرت اليوزرات)
 
-(نواة التحميل — تُستخدم من igbot.py مع نظام النقاط ومجموعات Oliver)
+(نواة التحميل — تُستخدم من igbot.py مع نظام النقاط ومجموعات ايجة)
 """
 
 import argparse
@@ -36,7 +36,7 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
-from igcommon import TONE_GUARD, Dedup, VarDict, ai_plan, time_block, load_character  # noqa: E402
+from igcommon import TONE_GUARD, Dedup, VarDict, ai_plan, time_block, load_character, account_line  # noqa: E402
 import vision  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
@@ -1113,7 +1113,7 @@ def item_key(it):
     return "video_hd"
 
 
-AI_TRIGGERS = ("اسأل", "سؤال", "ايجة", "ايجه", "إيجة", "إيجه", "ayja", "اوليفر", "أوليفر", "oliver")
+AI_TRIGGERS = ("اسأل", "سؤال", "ايجة", "ايجه", "إيجة", "إيجه", "ayja")
 
 
 # ───────────────────────── البوت ─────────────────────────
@@ -1954,6 +1954,9 @@ class Bot:
         if self.cfg.get("tone_guard", True):
             base += TONE_GUARD
         base += "\n\n" + time_block(time.time(), self.cfg.get("tz_offset", 3))
+        acct = account_line(self.my_username)
+        if acct:
+            base += "\n" + acct
         mem = self.memory
         if mem is None:
             return base or None

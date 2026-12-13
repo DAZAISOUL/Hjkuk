@@ -50,7 +50,7 @@ class Reels(tg.Base):
         self.svc.process_threads([self.thread([it])])
 
     def enable(self):
-        self.svc.process_threads([self.thread([self.item("e", "201", "اوليفر تكلم")], admins=("100", "201"))])
+        self.svc.process_threads([self.thread([self.item("e", "201", "ايجة تكلم")], admins=("100", "201"))])
         self.cl.sent.clear()
 
     def test_info_parse(self):
@@ -81,7 +81,7 @@ class Reels(tg.Base):
         ai = AI(["شكله مضحك"])
         self.make(ai=ai)
         r = reel("rr")
-        self.svc.process_threads([self.thread([self.item("q1", "201", "اوليفر شنو هذا", replied_to_message=r)])])
+        self.svc.process_threads([self.thread([self.item("q1", "201", "ايجة شنو هذا", replied_to_message=r)])])
         ok(ai.calls and "قطة تسقط" in (ai.calls[0][0] + ai.calls[0][1]) and ai.calls[0][2].get("images"), ai.calls[:1])
 
 
@@ -89,8 +89,8 @@ class Revive(tg.Base):
     CFG = {"revive_hours": [0, 23], "revive_idle_minutes": 90, "revive_gap_minutes": 120, "revive_daily": 3}
 
     def go(self, ai):
-        self.make(cfg=self.CFG, ai=ai)
-        self.svc.process_threads([self.thread([self.item("e", "201", "اوليفر تكلم")], admins=("100", "201"))])
+        self.make(cfg=dict(self.CFG, auto_chance=0), ai=ai)       # بدون تدخل عشوائي: الجواب الأول مخصص للإحياء
+        self.svc.process_threads([self.thread([self.item("e", "201", "ايجة تكلم")], admins=("100", "201"))])
         self.svc.process_threads([self.thread([self.item("h1", "202", "هلا شباب", off=1)])])
         self.cl.sent.clear()
 
@@ -118,7 +118,7 @@ class Revive(tg.Base):
         self.adv(60 * 200)
         self.svc.tick()
         ok(not ai.calls, "auto off → no revive")
-        self.svc.process_threads([self.thread([self.item("e", "201", "اوليفر تكلم", off=1)], admins=("100", "201"))])
+        self.svc.process_threads([self.thread([self.item("e", "201", "ايجة تكلم", off=1)], admins=("100", "201"))])
         self.svc.cfg["revive_hours"] = [3, 4]
         self.svc._last["revive"] = 0
         self.svc.cfg["tz_offset"] = 0

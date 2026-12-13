@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-botmemory.py — ذاكرة أوليفر (ألقاب، حقائق، تلخيص دوري) على قاعدة SQLite المشتركة.
+botmemory.py — ذاكرة ايجة (ألقاب، حقائق، تلخيص دوري) على قاعدة SQLite المشتركة.
 
 الجداول: m_facts / m_aliases / m_digest_state (+ يقرأ g_messages اللي تنشئه group_service).
 كل الدوال آمنة: ما ترمي استثناءات للخارج (False/None/[] عند الفشل).
