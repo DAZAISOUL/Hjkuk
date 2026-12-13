@@ -49,6 +49,9 @@ class Memory:
                 CREATE TABLE IF NOT EXISTS m_user_facts(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, thread_id TEXT, fact TEXT, ts REAL,
                     UNIQUE(user_id, thread_id, fact));
+                CREATE TABLE IF NOT EXISTS m_dm_hist(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, role TEXT, text TEXT, ts REAL);
+                CREATE INDEX IF NOT EXISTS ix_m_dm_hist ON m_dm_hist(user_id, id);
                 CREATE TABLE IF NOT EXISTS m_digest_state(
                     thread_id TEXT PRIMARY KEY, last_msg_count INTEGER DEFAULT 0, last_ts REAL);
                 """ + MESSAGES_DDL)
@@ -206,10 +209,36 @@ class Memory:
         except Exception:
             return []
 
+    # ── ذاكرة محادثة الخاص (آخر الأدوار لكل شخص، تنحذف مع forget_user)
+    def dm_add(self, uid, role, text, keep=40):
+        try:
+            text = (text or "").strip()[:600]
+            if not text:
+                return
+            uid = str(uid)
+            self._x("INSERT INTO m_dm_hist(user_id, role, text, ts) VALUES(?,?,?,?)",
+                    (uid, "assistant" if role in ("assistant", "model") else "user", text, self.clock()))
+            self._x("DELETE FROM m_dm_hist WHERE user_id=? AND id NOT IN "
+                    "(SELECT id FROM m_dm_hist WHERE user_id=? ORDER BY id DESC LIMIT ?)", (uid, uid, keep))
+        except Exception:
+            pass
+
+    def dm_recent(self, uid, n=8, max_age=7 * 86400):
+        """آخر n أدوار كـ history جاهز للموديل (الأقدم أولاً). يبدأ دائماً بدور user."""
+        try:
+            rows = self._x("SELECT role, text FROM m_dm_hist WHERE user_id=? AND ts>=? ORDER BY id DESC LIMIT ?",
+                           (str(uid), self.clock() - max_age, n), "all") or []
+            out = [{"role": r, "content": t} for r, t in reversed(rows)]
+            while out and out[0]["role"] != "user":
+                out.pop(0)
+            return out
+        except Exception:
+            return []
+
     def forget_user(self, uid):
         """مسح كل شي تعلّمه البوت عن العضو (خصوصية)."""
         try:
-            for t in ("m_profiles", "m_user_facts", "m_aliases"):
+            for t in ("m_profiles", "m_user_facts", "m_aliases", "m_dm_hist"):
                 self._x(f"DELETE FROM {t} WHERE user_id=?", (str(uid),))
             return True
         except Exception:

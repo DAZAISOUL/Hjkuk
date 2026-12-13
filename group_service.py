@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
 from igcommon import TONE_GUARD, Dedup
+import vision
 
 LRM, FSI, PDI = "\u200e", "\u2068", "\u2069"
 
@@ -69,6 +70,9 @@ GROUP_DEFAULTS = {
     "bot_display_name": "أوليفر",
     "trigger_words": ["اوليفر", "أوليفر", "oliver"],
     "persona_path": "persona.txt",
+    "img_user_cooldown": 90,         # ثواني بين طلبات توليد الصور لنفس العضو
+    "img_group_daily": 15,           # سقف توليد الصور يومياً لكل كروب (يحمي حصة المفاتيح المجانية)
+    "vision": True,                  # فهم الصور: رد على صورة + سؤال
     "tone_guard": True,              # يلحق ضابط نبرة خفيفة (بدون شتم/تنمر) بالشخصية؛ False = نبرة الملف كما هي
     "context_recent": 15,
     "context_retrieved": 3,
@@ -244,6 +248,7 @@ class GroupService:
                  clock=time.time):
         self.host = host
         self.cfg = {**GROUP_DEFAULTS, **(cfg or {})}
+        self._img_last, self._img_day = {}, {}
         env = self.cfg.get("env")
         env = os.environ if env is None else env
         if not self.cfg.get("log_thread_id") and env.get("OLIVER_LOG_THREAD_ID"):
@@ -1202,7 +1207,7 @@ class GroupService:
         except Exception as e:
             log.error("digest error: %s", e.__class__.__name__)
 
-    def _ai_job(self, tid, item, uid, uname, question, quoted, qauthor, charged):
+    def _ai_job(self, tid, item, uid, uname, question, quoted, qauthor, charged, rep_item=None):
         iid = str(item.get("item_id"))
         delivered = False
         try:
@@ -1219,9 +1224,13 @@ class GroupService:
             q = f"[السائل الحالي: {me}] يسألك: {question}"
             if quoted:
                 q = f"[الرسالة المردود عليها، كاتبها {qauthor}]: {quoted}\n{q}"
-            answer = self.ai.ask(q, system=system, tier=self.cfg["ai_tier"], max_tokens=self.cfg["ai_max_tokens"])
+            images = self._rep_images(rep_item)
+            kw = {"images": images} if images else {}
+            if images:
+                q += "\n[مرفقة صورة من الرسالة المردود عليها — شوفها وجاوب على أساسها]"
+            answer = self.ai.ask(q, system=system, tier=self.cfg["ai_tier"], max_tokens=self.cfg["ai_max_tokens"], **kw)
             if not answer:
-                answer = self.ai.ask(q, system=system, tier=self.cfg["ai_tier"], max_tokens=self.cfg["ai_max_tokens"])
+                answer = self.ai.ask(q, system=system, tier=self.cfg["ai_tier"], max_tokens=self.cfg["ai_max_tokens"], **kw)
             if not answer:
                 log.warning("فشل الذكاء لسؤال @%s (بعد إعادة محاولة)", uname)
                 self._reply("😅 ما وصلني رد من عقلي هسة (احتمال ضغط أو مشكلة اتصال)، جرّب مرة ثانية بعد شوي.",
@@ -1237,6 +1246,82 @@ class GroupService:
         finally:
             if charged and not delivered:
                 self._eco("refund", uid, iid)
+
+    def _rep_images(self, rep_item):
+        """صورة الرسالة المردود عليها (إن وُجدت) كقائمة [(mime, bytes)] للذكاء؛ فشل = []."""
+        if not rep_item or not self.cfg.get("vision", True):
+            return []
+        try:
+            kind, url, _ = self._media_target(rep_item)
+            if kind != "photo":
+                return []
+            got = vision.fetch_image(url)
+            return [got] if got else []
+        except Exception as e:
+            log.warning("vision rep: %s", e.__class__.__name__)
+            return []
+
+    def _img_allowed(self, tid, uid):
+        """سقف المستخدم/الكروب لتوليد الصور. يرجع (ok, سبب)."""
+        now = self.clock()
+        cd = self.cfg["img_user_cooldown"]
+        last = self._img_last.get(uid, -1e18)
+        if now - last < cd:
+            return False, f"⏳ استنى {int(cd - (now - last)) + 1} ثانية وبعدها اطلب صورة ثانية."
+        day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        key = (tid, day)
+        if self._img_day.get(key, 0) >= self.cfg["img_group_daily"]:
+            return False, "اليوم خلصت حصة الصور لهذا الكروب، باچر نكمل 🤍"
+        self._img_last[uid] = now
+        self._img_day = {k: v for k, v in self._img_day.items() if k[1] == day}
+        self._img_day[key] = self._img_day.get(key, 0) + 1
+        return True, ""
+
+    def _members_context(self, tid):
+        """نص فقط (أسماء مستعارة + حقائق الكروب) — بدون صور حسابات أو ملامح أحد."""
+        th = self.threads.get(tid) or {}
+        nicks = []
+        for u in th.get("users") or []:
+            pk = str(u.get("pk") or u.get("pk_id") or u.get("user_id") or "")
+            if pk and pk != self.my_pk:
+                nicks.append(self._nick(pk) or u.get("username") or "")
+        nicks = [n for n in nicks if n][:12]
+        facts = []
+        try:
+            facts = list(reversed(self.memory.get_facts(tid, 6))) if self.memory is not None else []
+        except Exception:
+            pass
+        out = f"مجموعة أصدقاء فيها {len(nicks) or 'عدة'} أعضاء"
+        if nicks:
+            out += " بأسماء: " + "، ".join(nicks)
+        if facts:
+            out += ". أجواء المجموعة: " + "؛ ".join(f[:80] for f in facts)
+        return out
+
+    def _imagine_job(self, tid, item, uid, uname, desc, src_images, group_theme):
+        delivered = False
+        try:
+            prompt = desc.strip() or "صورة جميلة ومبدعة"
+            if group_theme:
+                prompt = (f"{prompt}\nالسياق: {self._members_context(tid)}. "
+                          "ارسمهم كشخصيات كرتونية/رمزية مبتكرة، بدون ملامح أشخاص حقيقيين.")
+            prompt += "\nبدون نصوص مكتوبة داخل الصورة إلا إذا طُلب."
+            got = self.ai.generate_image(prompt, images=src_images or None)
+            jpg = vision.to_jpeg(got[0], 1536) if got else None
+            if not jpg:
+                self._reply("😅 ما كدرت أسوي الصورة هسه (احتمال مفاتيحي ما تدعم الصور أو الحصة خلصت)، جرّب بعد شوي.",
+                            tid, item)
+                return
+            self.host.send_image(tid, jpg[1])
+            delivered = True
+            log.info("صورة مولّدة لـ @%s", uname)
+        except Exception as e:
+            if self._fatal(e):
+                raise
+            log.error("imagine error: %s", e.__class__.__name__)
+        finally:
+            if not delivered:
+                self._img_last.pop(uid, None)
 
     def _insufficient(self, uid, tid, item, cost, bal):
         now = self.clock()
@@ -1957,9 +2042,28 @@ class GroupService:
             return
         if self.ai is None or not self.ai.available():
             return
+        m_img = re.match(vision.IMG_CMD_RE, q, flags=re.I | re.S)
+        if m_img:
+            gen = getattr(self.ai, "generate_image", None)
+            if not callable(gen) or not getattr(self.ai, "image_available", lambda: False)():
+                self._reply("توليد الصور مو متاح عندي هسه.", tid, item)
+                return
+            ok, why = self._img_allowed(tid, uid)
+            if not ok:
+                if self._notice_allowed(uid):
+                    self._reply(why, tid, item)
+                return
+            desc = m_img.group(1).strip()
+            src = []
+            if rep_uid == uid:                      # تعديل صورة العضو نفسه فقط
+                src = self._rep_images(rep)
+            theme = any(w in desc for w in vision.GROUP_WORDS)
+            self._slow().submit(f"g:{tid}:{uid}", self._imagine_job, tid, item, uid, uname, desc, src, theme)
+            return
         if not q:
             q = ("علّق على الرسالة المردود عليها باختصار (لخّصها أو اشرحها)" if rep_text
-                 else "سلّم عليّ واسألني شنو أكدر أساعدك")
+                 else ("وصف الصورة المردود عليها باختصار وبأسلوبك" if self._media_target(rep)[0] == "photo"
+                       else "سلّم عليّ بحرارة وبأسلوبك"))
         charged = False
         if self.eco is not None and not self._is_owner(uid):
             try:
@@ -1972,7 +2076,7 @@ class GroupService:
                 return
             charged = cost > 0
         qauthor = "أنت (البوت)" if rep_is_bot else self._who(rep_uid, self.names.get(rep_uid, f"user{rep_uid[-4:]}"))
-        self._slow().submit(f"g:{tid}:{uid}", self._ai_job, tid, item, uid, uname, q, rep_text, qauthor, charged)
+        self._slow().submit(f"g:{tid}:{uid}", self._ai_job, tid, item, uid, uname, q, rep_text, qauthor, charged, rep)
 
     # ───────────────────────── الواجهة العامة ─────────────────────────
     def startup(self):

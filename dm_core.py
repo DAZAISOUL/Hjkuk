@@ -37,6 +37,7 @@ STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
 from igcommon import TONE_GUARD, Dedup, VarDict  # noqa: E402
+import vision  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
 LOG_PATH = DATA / "bot.log"
@@ -1156,6 +1157,8 @@ class Bot:
         self._top_ts = 0
         self.eco = self.ui = self.groups = self.ai = None
         self.persona = ""
+        self._dm_photo = {}      # pk -> (ts, (mime, bytes)) آخر صورة أرسلها العضو (5 دقايق)
+        self._img_last, self._img_day = {}, {}
         self.welcomed = set()
         self.dm_threads = {}
         self.dm_enabled = str(cfg.get("mode", "both")).lower() != "groups"
@@ -1490,14 +1493,25 @@ class Bot:
             except Exception:
                 log.debug("remember_thread failed", exc_info=True)
 
+    @property
+    def memory(self):
+        return getattr(self.groups, "memory", None) if self.groups is not None else None
+
     def parse(self, it):
-        """رابط ← نية تحميل. نص ← أمر نقاط أو سؤال ذكاء اصطناعي أو أوامر التحميل."""
+        """رابط ← نية تحميل. نص ← أمر نقاط أو سؤال ذكاء اصطناعي أو أوامر التحميل. صورة ← vision."""
         if (it.get("item_type") or "") in SKIP_TYPES:
             return None
+        if it.get("item_type") == "media" and self.cfg.get("dm_vision", True) and self.ai is not None:
+            fn = getattr(self.groups, "_media_target", None)
+            kind, url, _ = fn(it) if callable(fn) else (None, "", "")
+            if kind == "photo" and url:
+                return {"type": "photo", "url": url}
         intent = parse_intent(it)
         if intent and intent["type"] not in ("help", "bare_user", "choice", "done"):
             return intent
         text = it.get("text") if isinstance(it.get("text"), str) else ""
+        if text and re.match(vision.IMG_CMD_RE, clean_text(text), flags=re.I | re.S):
+            return {"type": "ai", "prompt": clean_text(text)}
         if text:
             low = clean_text(text)
             if self.ui and self.ui.is_command(low):
@@ -1538,6 +1552,12 @@ class Bot:
                 log.exception("secret vote")
         if not self.dm_enabled:
             return
+        mem = self.memory
+        if mem is not None and text:
+            try:
+                mem.observe(upk, "dm", uname, text)       # تعلّم أسلوبه (نفس نظام الكروب، thread="dm")
+            except Exception:
+                pass
         intent = self.parse(it)
         if not intent:
             return
@@ -1818,6 +1838,8 @@ class Bot:
         # فالنقاط والأوامر السريعة (فوق) ما تنتظر خلف تحميل أبداً، حتى لنفس المستخدم.
         if typ == "ai":
             return self.lane(c, "a", self.start_ai, c, intent["prompt"])
+        if typ == "photo":
+            return self.lane(c, "a", self.on_photo, c, intent["url"])
         if typ == "choice":
             if not pend:
                 return self.send_text(c.thread_id, M["no_pending"])
@@ -1920,23 +1942,122 @@ class Bot:
             paid += cost
         return refs, 0, paid
 
+    WARM_DM = ("سايره: طابق طول رسالته وطاقته ولهجته تقريباً، استعمل اللي تعرفه عنه بشكل طبيعي وعابر، "
+               "اهتم بيه بصدق وشجّعه، وإذا يبين زعلان خفف المزاح. جاوب بدقة أول. لا تذكر معلومات خاصة بلا داعي.")
+
+    def _dm_system(self, c):
+        base = ((self.persona + "\n\n") if self.persona else "")
+        if self.cfg.get("tone_guard", True):
+            base += TONE_GUARD
+        mem = self.memory
+        if mem is None:
+            return base or None
+        out = []
+        try:
+            st = mem.describe_style(mem.get_profile(c.uid, "dm"))
+            facts = mem.get_user_facts(c.uid, "dm", 8)
+            alias = mem.get_alias(c.uid)
+            if alias:
+                out.append(f"لقبه: {alias}")
+            if st:
+                out.append(f"أسلوبه: {st}")
+            if facts:
+                out.append("اللي تعرفه عنه: " + " | ".join(facts))
+        except Exception:
+            pass
+        who = f"@{c.username}" + (f"\nعنه:\n  " + "\n  ".join(out) if out else "")
+        return base + f"\n\nتحادث بالخاص: {who}\n{self.WARM_DM}"
+
+    def _img_ok(self, uid):
+        now = time.time()
+        cd = self.cfg.get("img_user_cooldown", 90)
+        last = self._img_last.get(uid, 0)
+        if now - last < cd:
+            return False, f"استنى {int(cd - (now - last)) + 1} ثانية وبعدها اطلب صورة ثانية."
+        day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        key = (uid, day)
+        if self._img_day.get(key, 0) >= self.cfg.get("img_user_daily", 6):
+            return False, "وصلت حد الصور لليوم، باچر نكمل."
+        self._img_last[uid] = now
+        self._img_day = {k: v for k, v in self._img_day.items() if k[1] == day}
+        self._img_day[key] = self._img_day.get(key, 0) + 1
+        return True, ""
+
+    def _recent_photo(self, uid):
+        hit = self._dm_photo.get(uid)
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+        self._dm_photo.pop(uid, None)
+        return None
+
+    def on_photo(self, c, url):
+        """صورة بالخاص: نحفظها 5 دقايق (للسؤال عنها/تعديلها) ونعلّق عليها."""
+        got = vision.fetch_image(url)
+        if not got:
+            return
+        self._dm_photo[c.uid] = (time.time(), got)
+        if not self.ai or not self.ai.available() or not self.cfg.get("dm_vision", True):
+            return
+        mem = self.memory
+        hist = mem.dm_recent(c.uid, 6) if mem is not None else []
+        ans = self.ai.ask("العضو أرسل لك هالصورة. علّق عليها بإيجاز وبأسلوبك (شنو بيها/رأيك)، بلا أسئلة عرض مساعدة.",
+                          system=self._dm_system(c), history=hist, tier=self.cfg.get("ai_tier", "fast"),
+                          max_tokens=400, images=[got])
+        if ans:
+            if mem is not None:
+                mem.dm_add(c.uid, "user", "[أرسل صورة]")
+                mem.dm_add(c.uid, "assistant", ans)
+            self.send_text(c.thread_id, ans)
+
     def start_ai(self, c, prompt):
         if not self.ai or not self.ai.available():
             return self.send_text(c.thread_id, M["ai_off"])
+        mem = self.memory
+        norm_p = re.sub(r"[\s!.؟?]+", " ", prompt).strip()
+        if mem is not None and norm_p in ("انساني", "انسني", "انسى عني", "امسح معلوماتي", "امسح ذاكرتي", "forget me"):
+            mem.forget_user(c.uid)
+            return self.send_text(c.thread_id, "تمام، مسحت كل اللي أعرفه عنك. نبدي من جديد 🤍")
+        if mem is not None and norm_p.startswith("تذكر ") and len(norm_p) > 6:
+            ok = mem.add_user_fact(c.uid, "dm", norm_p[5:])
+            return self.send_text(c.thread_id, "تمام، انحفظت 🤍" if ok else "هذي ما أكدر أحفظها.")
+        m_img = re.match(vision.IMG_CMD_RE, prompt.strip(), flags=re.I | re.S)
+        if m_img:
+            return self.start_image(c, m_img.group(1).strip())
         ref = self._ref("ai", c)
         if not self.pay(c, "ai_dm", ref):
             return
         ans = None
         try:
-            system = (((self.persona + "\n\n") if self.persona else "") + TONE_GUARD) if self.cfg.get("tone_guard", True) else (self.persona or None)
-            ans = self.ai.ask(prompt, system=system, tier=self.cfg.get("ai_tier", "fast"), max_tokens=500)
+            photo = self._recent_photo(c.uid)
+            kw = {"images": [photo]} if photo else {}
+            hist = mem.dm_recent(c.uid, 8) if mem is not None else []
+            ans = self.ai.ask(prompt, system=self._dm_system(c), history=hist,
+                              tier=self.cfg.get("ai_tier", "fast"), max_tokens=500, **kw)
         except Exception:
             log.exception("ai ask")
         if not ans:
             if self.eco:
                 self.eco.refund(c.uid, ref)
             return self.send_text(c.thread_id, M["ai_fail"])
+        if mem is not None:
+            mem.dm_add(c.uid, "user", prompt)
+            mem.dm_add(c.uid, "assistant", ans)
         self.send_text(c.thread_id, ans)
+
+    def start_image(self, c, desc):
+        if not getattr(self.ai, "image_available", lambda: False)():
+            return self.send_text(c.thread_id, "توليد الصور مو متاح عندي هسه.")
+        ok, why = self._img_ok(c.uid)
+        if not ok:
+            return self.send_text(c.thread_id, why)
+        photo = self._recent_photo(c.uid)          # آخر صورة أرسلها هو (تعديلها) — صورته هو بس
+        prompt = (desc or "صورة جميلة ومبدعة") + "\nبدون نصوص مكتوبة داخل الصورة إلا إذا طُلب."
+        got = self.ai.generate_image(prompt, images=[photo] if photo else None)
+        jpg = vision.to_jpeg(got[0], 1536) if got else None
+        if not jpg:
+            self._img_last.pop(c.uid, None)
+            return self.send_text(c.thread_id, "ما كدرت أسوي الصورة هسه (احتمال المفاتيح ما تدعم الصور أو الحصة خلصت).")
+        self.send_image(c.thread_id, jpg[1])
 
     # ── فيديو
     def ig_media_item(self, code):

@@ -14,6 +14,7 @@ ai_router.py — بوابة نماذج الذكاء (Gemini + أي مزوّد م
 لا يرمي أخطاء أبداً: يرجّع None عند فشل كل المزوّدين، و last_error() يعطي سبب الفشل (منظَّف من المفاتيح).
 مفتاح Gemini يُرسل بالهيدر x-goog-api-key وليس بالرابط حتى ما يتسرب للّوغ.
 """
+import base64
 import logging
 import os
 import re
@@ -21,6 +22,7 @@ import time
 
 log = logging.getLogger("igbot.ai")
 
+DEFAULT_IMAGE_MODELS = ("gemini-2.5-flash-image", "gemini-3.1-flash-image-preview")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_GEMINI_STRONG = "gemini-3-flash-preview"
 DEFAULT_GEMINI_FAST = "gemini-3.1-flash-lite"
@@ -185,6 +187,7 @@ class AIRouter:
         self.http = http
         self._cool = {}
         self._fails = {}
+        self._icool = {}
         self._no_think = set()     # مزوّدين رفضوا إعداد التفكير → نبعث لهم بدونه
         self._last_error = ""
         self.providers = []
@@ -248,13 +251,16 @@ class AIRouter:
         return ([p for p in ready if p.tier == want] + [p for p in ready if p.tier != want] + cooling)
 
     # ── الاستدعاءات
-    def _gemini(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None):
+    def _gemini(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None, images=None):
         model = model or p.model
         contents = []
         for m in history or []:
             role = "model" if m.get("role") in ("assistant", "model") else "user"
             contents.append({"role": role, "parts": [{"text": str(m.get("content", ""))}]})
-        contents.append({"role": "user", "parts": [{"text": prompt}]})
+        parts = [{"inline_data": {"mime_type": mt, "data": base64.b64encode(raw).decode()}}
+                 for mt, raw in (images or [])]
+        parts.append({"text": prompt})
+        contents.append({"role": "user", "parts": parts})
         gen = {"maxOutputTokens": max_tokens + 256, "temperature": temperature}   # +256 احتياط لو النموذج فكّر
         think = None if (id(p), model) in self._no_think else _thinking_config(model)
         if think:
@@ -279,12 +285,18 @@ class AIRouter:
             text = trim_cut_sentence(text)
         return text
 
-    def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None):
+    def _openai(self, p, prompt, system, history, max_tokens, temperature, timeout, model=None, images=None):
         msgs = ([{"role": "system", "content": system}] if system else [])
         for m in history or []:
             role = "assistant" if m.get("role") in ("assistant", "model") else "user"
             msgs.append({"role": role, "content": str(m.get("content", ""))})
-        msgs.append({"role": "user", "content": prompt})
+        if images:
+            content = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url", "image_url": {"url": f"data:{mt};base64,{base64.b64encode(raw).decode()}"}}
+                for mt, raw in images]
+        else:
+            content = prompt
+        msgs.append({"role": "user", "content": content})
         body = {"model": model or p.model, "messages": msgs, "max_tokens": max_tokens, "temperature": temperature}
         r = self.http.post(p.base_url.rstrip("/") + "/chat/completions",
                            headers={"Authorization": f"Bearer {p.key}"}, json=body, timeout=timeout)
@@ -295,7 +307,7 @@ class AIRouter:
         return (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
     def ask(self, prompt, system=None, history=None, tier=None, max_tokens=400,
-            temperature=0.8, timeout=12):
+            temperature=0.8, timeout=12, images=None):
         """يرجّع نص الرد أو None. لا يرمي أبداً."""
         try:
             if not self.providers:
@@ -312,11 +324,12 @@ class AIRouter:
                     # وإذا انرفض (موديل غير موجود/غير مدعوم) نرجع للموديل الأصلي بنفس الطلب.
                     fast = (tier in ("gemma", "fast", "cheap") and p.provider == "gemini"
                             and p.model == DEFAULT_GEMINI_STRONG and p.tier != "fast")
+                    kw = {"images": images} if images else {}
                     r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout,
-                                    model=DEFAULT_GEMINI_FAST if fast else None)
+                                    model=DEFAULT_GEMINI_FAST if fast else None, **kw)
                     status = getattr(r, "status_code", 200)
                     if fast and status in (400, 404):
-                        r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout)
+                        r, extract = fn(p, prompt, system, history, max_tokens, temperature, timeout, **kw)
                         status = getattr(r, "status_code", 200)
                     if status != 200:
                         last = f"{p.provider}: HTTP {status}"
@@ -336,5 +349,54 @@ class AIRouter:
             log.warning("AI failed: %s", self._last_error)
             return None
         except Exception as e:  # حماية أخيرة
+            self._last_error = scrub(f"{e.__class__.__name__}: {e}", self._keys())
+            return None
+
+    # ── توليد الصور (Gemini فقط؛ يعتمد على أن المفتاح عنده حصة موديل صور)
+    def image_available(self):
+        return any(p.provider == "gemini" for p in self.providers)
+
+    def generate_image(self, prompt, images=None, timeout=60):
+        """يرجّع (bytes, mime) أو None. لا يرمي أبداً. كولداون الصور منفصل عن النص."""
+        try:
+            if self.http is None:
+                self.http = _RequestsHttp()
+            models = [m.strip() for m in (os.environ.get("GEMINI_IMAGE_MODEL") or "").split(",") if m.strip()] \
+                or list(DEFAULT_IMAGE_MODELS)
+            last = "no gemini keys"
+            now = self.clock()
+            for p in [q for q in self.providers if q.provider == "gemini"]:
+                if now < self._icool.get(id(p), 0):
+                    continue
+                for model in models:
+                    try:
+                        parts = [{"inline_data": {"mime_type": mt, "data": base64.b64encode(raw).decode()}}
+                                 for mt, raw in (images or [])]
+                        parts.append({"text": prompt})
+                        body = {"contents": [{"role": "user", "parts": parts}],
+                                "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
+                        r = self.http.post(GEMINI_URL.format(model=model),
+                                           headers={"x-goog-api-key": p.key, "Content-Type": "application/json"},
+                                           json=body, timeout=timeout)
+                        st = getattr(r, "status_code", 200)
+                        if st == 429:
+                            self._icool[id(p)] = self.clock() + 300
+                            last = "image: HTTP 429"
+                            break                       # المفتاح مستنزف → المفتاح التالي
+                        if st != 200:
+                            last = f"image {model}: HTTP {st}"
+                            continue                    # الموديل غير متاح لهالمفتاح → الموديل التالي
+                        for cand in (r.json().get("candidates") or []):
+                            for part in (cand.get("content") or {}).get("parts") or []:
+                                d = part.get("inlineData") or part.get("inline_data")
+                                if d and d.get("data"):
+                                    return base64.b64decode(d["data"]), d.get("mimeType") or d.get("mime_type") or "image/png"
+                        last = f"image {model}: no image in reply"
+                    except Exception as e:
+                        last = scrub(f"image: {e.__class__.__name__}: {e}", self._keys())
+            self._last_error = scrub(last, self._keys())
+            log.warning("image gen failed: %s", self._last_error)
+            return None
+        except Exception as e:
             self._last_error = scrub(f"{e.__class__.__name__}: {e}", self._keys())
             return None
