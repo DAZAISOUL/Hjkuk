@@ -82,7 +82,15 @@ GROUP_DEFAULTS = {
     "ai_max_tokens": 300,            # ردود قصيرة = أسرع توليد
     "auto_chance": 0.35,             # وضع التدخل: احتمال ينظر بالرسالة (يرتفع للأسئلة)
     "auto_min_gap": 40,              # ثواني بين تدخلين بنفس الكروب
-    "auto_daily": 60,                # سقف التدخلات اليومي لكل كروب (حماية الحصة والحظر)
+    "auto_daily": 60,
+    "reel_chance": 0.8,              # وضع التدخل: احتمال التعليق على ريلز/منشور انرسل
+    "reel_min_gap": 60,
+    "reel_daily": 20,
+    "revive_idle_minutes": 90,       # وضع التدخل: لو الكروب ساكت هالمدة يفتح سالفة
+    "revive_daily": 3,
+    "revive_gap_minutes": 120,
+    "revive_hours": [10, 23],        # ساعات النشاط (بتوقيت tz_offset)
+    "tz_offset": 3,                  # بغداد                # سقف التدخلات اليومي لكل كروب (حماية الحصة والحظر)
     "allowed_thread_ids": [],
     "admin_pks": [],                 # أدمنية إضافيون بالمعرّف (pk) لكل الكروبات
     "seen_keep_days": 14,
@@ -254,6 +262,8 @@ class GroupService:
         self.cfg = {**GROUP_DEFAULTS, **(cfg or {})}
         self._img_last, self._img_day = {}, {}
         self._auto_last, self._auto_day = {}, {}
+        self._reel_last, self._reel_day = {}, {}
+        self._last_human, self._revived, self._revive_hist, self._revive_day = {}, {}, {}, {}
         self.rng = random.Random()
         env = self.cfg.get("env")
         env = os.environ if env is None else env
@@ -297,7 +307,7 @@ class GroupService:
         self._window = {}                # آخر نافذة رسائل لكل كروب (لكشف الحذف)
         self._dest_cache = (0.0, {})
         self._warned = {}
-        self._last = {"req": 0.0, "deep": 0.0, "pend": 0.0, "inact": 0.0, "prune": 0.0}
+        self._last = {"req": 0.0, "deep": 0.0, "pend": 0.0, "inact": 0.0, "prune": 0.0, "revive": 0.0}
 
     # ───────────────────────── قاعدة البيانات ─────────────────────────
     def _init_db(self):
@@ -496,7 +506,7 @@ class GroupService:
             return 0
 
     # ───────────────────────── رسائل الذاكرة ─────────────────────────
-    def _log_message(self, iid, tid, uid, uname, text, ts, is_bot, is_reply=False):
+    def _log_message(self, iid, tid, uid, uname, text, ts, is_bot, is_reply=False, observe=True):
         fresh = False
         try:
             with self.lock:
@@ -515,7 +525,7 @@ class GroupService:
                 fresh = bool(cur.rowcount) and not is_bot
         except Exception as e:
             log.error("log_message failed: %s", e)
-        if fresh and self.memory is not None:           # بعد تحرير القفل (الذاكرة تاخذ القفل بنفسها)
+        if fresh and observe and self.memory is not None:           # بعد تحرير القفل (الذاكرة تاخذ القفل بنفسها)
             self.memory.observe(uid, tid, uname, text)
 
     # ───────────────────────── واجهة انستقرام الخام ─────────────────────────
@@ -1305,12 +1315,143 @@ class GroupService:
                 raise
             log.error("auto error: %s", e.__class__.__name__)
 
+    # ───────────────────────── ريلز/منشورات مرسلة ─────────────────────────
+    _SHARE_AR = {"clip": "ريلز", "media_share": "منشور", "felix_share": "فيديو"}
+
+    @staticmethod
+    def _share_info(item):
+        """معلومات ريلز/منشور مُرسل: {kind, author, caption, thumb, link} أو None. يتحمل أشكال انستا المختلفة."""
+        typ = item.get("item_type")
+        if typ not in ("clip", "media_share", "felix_share"):
+            return None
+        node = item.get(typ)
+        if not isinstance(node, dict):
+            return None
+        for sub in ("clip", "media", "video"):
+            if isinstance(node.get(sub), dict):
+                node = node[sub]
+                break
+        dig = GroupService._dig
+        cap = node.get("caption")
+        if isinstance(cap, dict):
+            cap = cap.get("text")
+        user = node.get("user") if isinstance(node.get("user"), dict) else {}
+        thumb = ""
+        iv = dig(node, "image_versions2")
+        cands = iv.get("candidates") if isinstance(iv, dict) else None
+        if cands:
+            best = max((c for c in cands if isinstance(c, dict) and c.get("url")),
+                       key=lambda c: int(c.get("width") or 0), default=None)
+            thumb = str(best["url"]) if best else ""
+        link = GroupService._media_target(item)[2]
+        return {"kind": GroupService._SHARE_AR[typ], "author": str(user.get("username") or ""),
+                "caption": re.sub(r"\s+", " ", str(cap or "")).strip()[:500], "thumb": thumb, "link": link}
+
+    def _share_text(self, item):
+        s = self._share_info(item)
+        if not s:
+            return ""
+        out = f"[{s['kind']}" + (f" من @{s['author']}" if s["author"] else "") + "]"
+        if s["caption"]:
+            out += f" الوصف: {s['caption']}"
+        return out
+
+    def _maybe_reel(self, tid, item, uid, uname, ts):
+        if not self._auto_on(tid) or self.ai is None or not self.ai.available() or not self._ai_enabled(tid):
+            return
+        if self.cfg["reel_chance"] < 1 and self.rng.random() >= self.cfg["reel_chance"]:
+            return
+        now = self.clock()
+        if now - self._reel_last.get(tid, -1e18) < self.cfg["reel_min_gap"]:
+            return
+        day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        if self._reel_day.get((tid, day), 0) >= self.cfg["reel_daily"]:
+            return
+        self._reel_last[tid] = now
+        self._reel_day = {k: v for k, v in self._reel_day.items() if k[1] == day}
+        self._reel_day[(tid, day)] = self._reel_day.get((tid, day), 0) + 1
+        self._slow().submit(f"a:{tid}", self._reel_job, tid, item, uid, uname)
+
+    def _reel_job(self, tid, item, uid, uname):
+        try:
+            s = self._share_info(item) or {}
+            desc = self._share_text(item)
+            images = []
+            if s.get("thumb") and self.cfg.get("vision", True):
+                got = vision.fetch_image(s["thumb"])
+                images = [got] if got else []
+            if not desc and not images:
+                return
+            system = self._build_system(tid, s.get("caption") or "", uid, uname, None)
+            system += ("\n\nعضو شارك " + s.get("kind", "ريلز") + " بالكروب. شوف الوصف والصورة المرفقة (غلاف المقطع) وعلّق بجملة وحدة "
+                       "قصيرة بأسلوبك على المحتوى نفسه (مو بس تقول وصلني). إذا ما تفهم المحتوى أو ما يستاهل تعليق اكتب SKIP فقط. "
+                       "لا تخترع تفاصيل مو ظاهرة بالوصف أو الصورة.")
+            ans = self.ai.ask(f"{self._who(uid, uname)} شارك: {desc or 'مقطع بدون وصف'}", system=system,
+                              tier=self.cfg["ai_tier"], max_tokens=160, **({"images": images} if images else {}))
+            if not ans or "SKIP" in ans[:12].upper():
+                return
+            self._reply(ans[:400], tid, item)
+        except Exception as e:
+            if self._fatal(e):
+                raise
+            log.error("reel error: %s", e.__class__.__name__)
+
+    # ───────────────────────── فتح سالفة لما الكروب يسكت ─────────────────────────
+    def _revive(self):
+        if self.ai is None or not self.ai.available():
+            return
+        now = self.clock()
+        hour = (datetime.utcfromtimestamp(now).hour + int(self.cfg["tz_offset"])) % 24
+        lo, hi = self.cfg["revive_hours"]
+        if not (lo <= hour <= hi):
+            return
+        day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        for tid in list(self.threads):
+            last = self._last_human.get(tid)
+            if (last is None or self._is_dest(tid) or not self._allowed_thread(tid) or not self._auto_on(tid)
+                    or not self._ai_enabled(tid)):
+                continue
+            if now - last < self.cfg["revive_idle_minutes"] * 60:
+                continue
+            if self._revived.get(tid, 0) >= last:                 # فتحت سالفة وما أحد تجاوب: لا نكرر (مو مونولوج)
+                continue
+            if now - self._revived.get(tid, -1e18) < self.cfg["revive_gap_minutes"] * 60:
+                continue
+            if self._revive_day.get((tid, day), 0) >= self.cfg["revive_daily"]:
+                continue
+            self._revived[tid] = now
+            self._revive_day = {k: v for k, v in self._revive_day.items() if k[1] == day}
+            self._revive_day[(tid, day)] = self._revive_day.get((tid, day), 0) + 1
+            self._slow().submit(f"a:{tid}", self._revive_job, tid, int((now - last) // 60))
+
+    def _revive_job(self, tid, idle_min):
+        try:
+            hist = self._revive_hist.setdefault(tid, [])
+            system = self._build_system(tid, "", None, None, None)
+            system += ("\n\nالكروب ساكت من فترة. افتح سالفة جديدة تخلي الكل يتفاعل: سؤال خفيف، 'مين يفضّل كذا ولا كذا'، لعبة صغيرة، "
+                       "او موضوع من اهتمامات الأعضاء اللي تعرفها من الذاكرة، او رجوع لآخر موضوع انحچى بالكروب. "
+                       "جملة أو جملتين، بدون ما تقول ان الكروب ساكت أو وين راحوا، بدون عرض مساعدة. "
+                       + ("لا تكرر هالمواضيع اللي فتحتها قبل: " + " | ".join(hist[-5:]) if hist else ""))
+            ans = self.ai.ask("افتح سالفة للكروب هسه.", system=system, tier=self.cfg["ai_tier"], max_tokens=160, temperature=1.0)
+            if not ans or "SKIP" in ans[:12].upper():
+                return
+            hist.append(ans[:60])
+            del hist[:-10]
+            self._safe_send(ans[:400], tid)
+        except Exception as e:
+            if self._fatal(e):
+                raise
+            log.error("revive error: %s", e.__class__.__name__)
+
     def _rep_images(self, rep_item):
         """صورة الرسالة المردود عليها (إن وُجدت) كقائمة [(mime, bytes)] للذكاء؛ فشل = []."""
         if not rep_item or not self.cfg.get("vision", True):
             return []
         try:
             kind, url, _ = self._media_target(rep_item)
+            if kind == "link":
+                url = (self._share_info(rep_item) or {}).get("thumb") or ""
+                kind = "photo" if url else None
             if kind != "photo":
                 return []
             got = vision.fetch_image(url)
@@ -1995,6 +2136,13 @@ class GroupService:
         text = (item.get("text") or "").strip() if item.get("item_type") == "text" else ""
         ts = item_ts(item)
         rep = item.get("replied_to_message") or {}
+        if uid and uid != self.my_pk and not is_dest and item.get("item_type") not in ("action_log", "like", "placeholder"):
+            self._last_human[tid] = max(self._last_human.get(tid, 0), ts)
+        share = None if is_dest or uid == self.my_pk else self._share_text(item)
+        if share:
+            self._log_message(iid, tid, uid, uname, share, ts, False, observe=False)
+            if ts >= self.start_ts - self.cfg["stale_grace"] and self._allowed_thread(tid):
+                self._maybe_reel(tid, item, uid, uname, ts)
         if text:
             self._log_message(iid, tid, uid, uname, text, ts, uid == self.my_pk, bool(rep))
         if uid == self.my_pk or not text:
@@ -2021,7 +2169,7 @@ class GroupService:
         rep_id = str(rep.get("item_id") or "")
         rep_uid = str(rep.get("user_id") or "")
         rep_is_bot = rep_uid == self.my_pk or bool(rep.get("is_sent_by_viewer"))
-        rep_text = (rep.get("text") or "").strip()
+        rep_text = (rep.get("text") or "").strip() or self._share_text(rep)
         poll_msg_ids = {p.get("poll_message_id") for p in self.polls.values()}
 
         question, triggered = None, False
@@ -2221,6 +2369,9 @@ class GroupService:
         if now - self._last["inact"] >= self.cfg["inactivity_check_seconds"]:
             self._last["inact"] = now
             steps.append(self._check_inactivity)
+        if now - self._last["revive"] >= 60:
+            self._last["revive"] = now
+            steps.append(self._revive)
         if now - self._last["prune"] >= 3600:
             self._last["prune"] = now
             steps.append(self._prune)
