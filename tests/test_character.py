@@ -37,18 +37,19 @@ class AI:
 class Sheet(unittest.TestCase):
     def test_default_content_and_boundaries(self):
         c = DEFAULT_CHARACTER
-        ok("يحب:" in c and "يكره:" in c and "ثنائي الميول" in c)
+        ok("تحب:" in c and "تكره:" in c and "ثنائية الميول" in c)
         ok("ما تتغزل بأي عضو" in c and "ولا تخمّنها" in c, "no flirting / no guessing members' orientation")
-        ok("ذكاء اصطناعي" in c and "لا تنكر" in c, "never denies being AI when sincerely asked")
-        ok(len(c) < 1300, "prompt budget")
+        ok("ذكاء اصطناعي" in c and "ما تنكر" in c, "never denies being AI when sincerely asked")
+        ok("بصيغة المؤنث" in c, "feminine self-reference")
+        ok(len(c) < 1500, "prompt budget")
 
     def test_loader_file_missing_empty_custom(self):
         ok(load_character("/nonexistent/c.txt") == DEFAULT_CHARACTER)
         ok(load_character(None) == DEFAULT_CHARACTER)
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "c.txt")
-            open(p, "w", encoding="utf-8").write("يحب القهوة")
-            ok(load_character(p) == "يحب القهوة")
+            open(p, "w", encoding="utf-8").write("تحب القهوة")
+            ok(load_character(p) == "تحب القهوة")
             open(p, "w", encoding="utf-8").write("")
             ok(load_character(p) == "", "empty file disables it")
         repo = os.path.join(os.path.dirname(HERE), "character.txt")
@@ -69,24 +70,24 @@ class Rapport(unittest.TestCase):
         self.say("شلونك")
         ok(self.m.rapport("5", "G") == "")
         self.say("تسلم حبيبي ❤", 3)
-        ok("تعرفه وتحبه" in self.m.rapport("5", "G"), self.m.rapport("5", "G"))
+        ok("تعرفينه وتحبينه" in self.m.rapport("5", "G"), self.m.rapport("5", "G"))
         self.say("شكراً", 2)
         self.say("يسلمو ايدك", 3)
-        ok("قريب منك وتحبه" in self.m.rapport("5", "G"), self.m.rapport("5", "G"))
+        ok("قريبة منه وتحبينه" in self.m.rapport("5", "G"), self.m.rapport("5", "G"))
 
     def test_rude_cold_forgiveness_and_no_bullying_instruction(self):
         self.say("اسكت غبي", 2)
         r = self.m.rapport("5", "G")
-        ok("مو مرتاح له" in r and "ممنوع تشتمه" in r and "سامحه فوراً" in r, r)
+        ok("مو مرتاحة له" in r and "ممنوع تشتمينه" in r and "سامحيه فوراً" in r, r)
         self.t[0] += 5 * 86400                      # يسامح (كل يومين -1)
         ok(self.m.rapport("5", "G") == "", "forgiven after a few days")
 
     def test_banter_between_friends_is_not_rude(self):
         self.say("تسلم حبيبي", 4)                    # ألفة
         self.say("ولك غبي هههه", 3)
-        ok("قريب" in self.m.rapport("5", "G") or "تحبه" in self.m.rapport("5", "G"), self.m.rapport("5", "G"))
+        ok("قريبة" in self.m.rapport("5", "G") or "تحبينه" in self.m.rapport("5", "G"), self.m.rapport("5", "G"))
         self.say("اسكت غبي ❤")                       # خليط مدح وسب = مزح
-        ok("مو مرتاح" not in self.m.rapport("5", "G"))
+        ok("مو مرتاحة" not in self.m.rapport("5", "G"))
 
     def test_forget_and_scoping(self):
         self.say("اسكت غبي", 2)
@@ -101,19 +102,19 @@ class GroupPrompt(tg.Base):
         self.make(ai=ai)
         ok(self.svc.character == DEFAULT_CHARACTER or self.svc.character, "loaded")
         s = self.svc._build_system("G1", "هلا", "201", "ana", None)
-        ok("ثنائي الميول" in s and "يحب:" in s, "sheet in prompt")
+        ok("ثنائية الميول" in s and "تحب:" in s, "sheet in prompt")
         self.svc.process_threads([self.thread([self.item("m1", "201", "اوليفر اسكت يا غبي")])])
-        ok("مو مرتاح له" in ai.calls[-1]["system"], ai.calls[-1]["system"][-600:])
+        ok("مو مرتاحة له" in ai.calls[-1]["system"], ai.calls[-1]["system"][-600:])
         ai.calls.clear()
         self.svc.process_threads([self.thread([self.item("m2", "202", "اوليفر هلا", off=1)])])
-        ok("مو مرتاح له" not in ai.calls[-1]["system"], "rapport is per member")
+        ok("مو مرتاحة له" not in ai.calls[-1]["system"], "rapport is per member")
 
     def test_character_disabled_by_empty_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "c.txt")
             open(p, "w").write("")
             self.make(cfg={"character_path": p}, ai=AI())
-            ok("ثنائي الميول" not in self.svc._build_system("G1", "هلا", "201", "ana", None))
+            ok("ثنائية الميول" not in self.svc._build_system("G1", "هلا", "201", "ana", None))
 
 
 class DmSheet(unittest.TestCase):
@@ -131,10 +132,10 @@ class DmSheet(unittest.TestCase):
         b.start_ai(c, "اسكت يا زفت")
         b.start_ai(c, "هلا")
         sysm = ai.calls[-1]["system"]
-        ok("ثنائي الميول" in sysm and "مو مرتاح له" in sysm, sysm[-500:])
+        ok("ثنائية الميول" in sysm and "مو مرتاحة له" in sysm, sysm[-500:])
         b2 = dm_core.Bot(SimpleNamespace(), dict(dm_core.DEFAULTS))
         b2.attach(groups=SimpleNamespace(memory=mem), ai=ai, persona="P", character="")
-        ok("ثنائي الميول" not in b2._dm_system(c), "empty character disables")
+        ok("ثنائية الميول" not in b2._dm_system(c), "empty character disables")
 
 
 if __name__ == "__main__":

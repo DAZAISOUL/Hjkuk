@@ -111,7 +111,7 @@ class GroupTests(tf.Base):
         ok(f"السائل الحالي (اللي تجاوبه هسة): {t2} @user2" in sysmsg, sysmsg[-700:])
         ok("وهو شخص مختلف عن السائل" in sysmsg and f"{t1} @user1" in sysmsg, sysmsg[-700:])
         ok("لا تنسب كلام" in sysmsg and f"آخر رسائل {t2} @user2 (Name 2) نفسه" in sysmsg, sysmsg[-700:])
-        mine = sysmsg.split("نفسه")[1]
+        mine = sysmsg.split("نفسه (حتى")[1]
         ok("وانا اكره الشاي" in mine and "انا احب الشاي" not in mine, mine)
         ok("أعضاء ثانيين" in sysmsg and t1 in sysmsg.split("أعضاء ثانيين")[1], "roster")
 

@@ -45,6 +45,6 @@ r.rng.random = lambda: 0.99
 ok(r.ask("هلا") == "هلا والله.")
 ok(r.ask("هلا", humanize=False) == "هلا والله. شلونك؟")
 
-ok("لا تنهي ردك بسؤال" in TONE_GUARD and "مثل واحد من الربع" in TONE_GUARD)
+ok("لا تنهين ردك بسؤال" in TONE_GUARD and "مثل وحدة من الربع" in TONE_GUARD and "بصيغة المؤنث" in TONE_GUARD)
 ok("سؤال متابعة" not in group_service.GroupService.WARMTH)
 print(f"{N[0]} checks passed")

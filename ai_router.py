@@ -35,7 +35,7 @@ _CODE_FENCE = re.compile(r"```.*?```", re.S)
 _MD_BOLD = re.compile(r"\*\*(.+?)\*\*")
 _MD_UNDER = re.compile(r"__(.+?)__")
 _MD_ITALIC = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
-_BOT_PREFIX = re.compile(r"^(أوليفر|اوليفر|Oliver)\s*[:،\-]\s*", re.I)
+_BOT_PREFIX = re.compile(r"^(ايجة|ايجه|إيجة|إيجه|Ayja|أوليفر|اوليفر|Oliver)\s*[:،\-]\s*", re.I)
 
 
 _ANSWER_MARK = re.compile(
