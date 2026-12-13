@@ -36,7 +36,7 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
-from igcommon import TONE_GUARD, Dedup, VarDict, ai_plan, time_block  # noqa: E402
+from igcommon import TONE_GUARD, Dedup, VarDict, ai_plan, time_block, load_character  # noqa: E402
 import vision  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
@@ -1157,6 +1157,7 @@ class Bot:
         self._top_ts = 0
         self.eco = self.ui = self.groups = self.ai = None
         self.persona = ""
+        self.character = ""
         self._dm_photo = {}      # pk -> (ts, (mime, bytes)) آخر صورة أرسلها العضو (5 دقايق)
         self._img_last, self._img_day = {}, {}
         self.welcomed = set()
@@ -1166,7 +1167,7 @@ class Bot:
         self._tick_at = 0.0
 
     def attach(self, eco=None, ui=None, groups=None, ai=None, executor=None, persona="",
-               heavy=None, media_cl=None):
+               heavy=None, media_cl=None, character=None):
         self.eco, self.ui, self.groups, self.ai = eco, ui, groups, ai
         if executor is not None:
             self.executor = executor
@@ -1174,6 +1175,7 @@ class Bot:
         if media_cl is not None:
             self.media_cl = media_cl
         self.persona = persona or ""
+        self.character = load_character() if character is None else (character or "")
 
     @property
     def owner_pk(self):
@@ -1947,6 +1949,8 @@ class Bot:
 
     def _dm_system(self, c):
         base = ((self.persona + "\n\n") if self.persona else "")
+        if self.character:
+            base += self.character + "\n\n"
         if self.cfg.get("tone_guard", True):
             base += TONE_GUARD
         base += "\n\n" + time_block(time.time(), self.cfg.get("tz_offset", 3))
@@ -1957,6 +1961,9 @@ class Bot:
         try:
             st = mem.describe_style(mem.get_profile(c.uid, "dm"))
             facts = mem.get_user_facts(c.uid, "dm", 8)
+            rp = mem.rapport(c.uid, "dm")
+            if rp:
+                out.append(rp)
             alias = mem.get_alias(c.uid)
             if alias:
                 out.append(f"لقبه: {alias}")
@@ -2027,6 +2034,8 @@ class Bot:
         m_img = re.match(vision.IMG_CMD_RE, prompt.strip(), flags=re.I | re.S)
         if m_img:
             return self.start_image(c, m_img.group(1).strip())
+        if mem is not None:
+            mem.rapport_note(c.uid, "dm", prompt)
         ref = self._ref("ai", c)
         if not self.pay(c, "ai_dm", ref):
             return

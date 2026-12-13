@@ -42,7 +42,7 @@ def build(cl, cfg, db=None, env=None, workers=None, inline=False, heavy_workers=
     from botmemory import Memory
     from economy import Economy
     from group_service import GroupService
-    from igcommon import InlineExecutor, KeyedExecutor, LockedClient
+    from igcommon import InlineExecutor, KeyedExecutor, LockedClient, load_character
     from points_ui import PointsUI
 
     env = os.environ if env is None else env
@@ -71,14 +71,17 @@ def build(cl, cfg, db=None, env=None, workers=None, inline=False, heavy_workers=
         except OSError:
             pass
 
+    character_path = _first_existing(DATA / "character.txt", BASE / "character.txt")
+    character = load_character(character_path)
     memory = Memory(db, db_lock)
     groups = None
     gcfg = dict(cfg.get("groups") or {})
     if str(cfg.get("mode", "both")).lower() != "dm" and gcfg.get("enabled", True):
         gcfg.setdefault("persona_path", persona_path or "persona.txt")
+        gcfg.setdefault("character_path", character_path or "character.txt")
         groups = GroupService(bot, gcfg, db, db_lock, ai=ai, memory=memory, eco=eco, points_ui=ui)
     bot.attach(eco=eco, ui=ui, groups=groups, ai=ai if ai.available() else None, executor=executor,
-               persona=persona, heavy=heavy, media_cl=media_cl)
+               persona=persona, heavy=heavy, media_cl=media_cl, character=character)
     return bot
 
 

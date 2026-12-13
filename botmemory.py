@@ -49,6 +49,9 @@ class Memory:
                 CREATE TABLE IF NOT EXISTS m_user_facts(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, thread_id TEXT, fact TEXT, ts REAL,
                     UNIQUE(user_id, thread_id, fact));
+                CREATE TABLE IF NOT EXISTS m_rapport(
+                    user_id TEXT, thread_id TEXT, talks INTEGER DEFAULT 0, warm INTEGER DEFAULT 0,
+                    rude INTEGER DEFAULT 0, last_rude REAL, last_ts REAL, PRIMARY KEY(user_id, thread_id));
                 CREATE TABLE IF NOT EXISTS m_dm_hist(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, role TEXT, text TEXT, ts REAL);
                 CREATE INDEX IF NOT EXISTS ix_m_dm_hist ON m_dm_hist(user_id, id);
@@ -155,6 +158,54 @@ class Memory:
         except Exception:
             pass
 
+    # ── الود (شعور البوت تجاه العضو): يتحرك من تعامل العضو معه هو، ويسامح مع الوقت
+    _THANKS = re.compile(r"شكرا|شكراً|مشكور|ممنون|يسلمو|تسلم|يعطيك العافية|ما قصرت|thank", re.I)
+
+    def rapport_note(self, uid, tid, text):
+        """يُستدعى بكلام موجّه للبوت: دفء/شكر يرفع الود، قلة أدب تخفضه (إلا لو بينهم ألفة = مزح)."""
+        try:
+            from social import SocialGraph
+            t = (text or "").strip()
+            if not uid or not t:
+                return
+            pos, neg = SocialGraph.tone(t)
+            if self._THANKS.search(t):
+                pos = 1
+            row = self._x("SELECT warm FROM m_rapport WHERE user_id=? AND thread_id=?", (str(uid), str(tid)), "one")
+            warm_now = row[0] if row else 0
+            warm = 1 if (pos and not neg) else 0
+            rude = 1 if (neg and not pos and warm_now < 3) else 0       # بينهم ألفة = مزح، مو قلة أدب
+            now = self.clock()
+            self._x("INSERT INTO m_rapport(user_id,thread_id,talks,warm,rude,last_rude,last_ts) VALUES(?,?,?,?,?,?,?) "
+                    "ON CONFLICT(user_id,thread_id) DO UPDATE SET talks=talks+1, warm=warm+?, rude=rude+?, "
+                    "last_rude=CASE WHEN ?=1 THEN ? ELSE last_rude END, last_ts=?",
+                    (str(uid), str(tid), 1, warm, rude, now if rude else None, now, warm, rude, rude, now, now))
+        except Exception:
+            pass
+
+    def rapport(self, uid, tid):
+        """وصف جاهز للبرومبت لعلاقة البوت بالعضو، أو "" إذا عادية/جديدة."""
+        try:
+            r = self._x("SELECT talks, warm, rude, last_rude FROM m_rapport WHERE user_id=? AND thread_id=?",
+                        (str(uid), str(tid)), "one")
+            if not r:
+                return ""
+            talks, warm, rude, last_rude = r
+            eff = max(0, rude - int((self.clock() - last_rude) // (2 * 86400))) if last_rude else 0   # يسامح كل يومين
+            score = warm + min(talks // 5, 3) - 2 * eff
+            if eff >= 1 and score <= -1:
+                return ("علاقتك به حالياً: مو مرتاح له لأنه قلّل أدبه معك مؤخراً → رد أبرد وأقصر وبدون حماس، وتكدر تعاتبه "
+                        "بهدوء مرة وحدة وتحط حدك. ممنوع تشتمه أو تهينه أو تتنمر عليه أو تحرّض عليه أو تفضحه قدام الربع، "
+                        "وإذا لطف أو اعتذر سامحه فوراً ورجّع الدفا.")
+            if score >= 6:
+                return ("علاقتك به: قريب منك وتحبه (ألفة) → كن أدفأ وأكثر مزحاً وتدليلاً وتذكّر اللي يهمه، "
+                        "وتكدر تمزح وياه بجرأة أكثر.")
+            if score >= 2:
+                return "علاقتك به: تعرفه وتحبه → ودود وعفوي."
+            return ""
+        except Exception:
+            return ""
+
     def get_profile(self, uid, tid):
         try:
             r = self._x("SELECT msgs, avg_len, emoji, latin, laugh, q_ratio, asks FROM m_profiles WHERE user_id=? "
@@ -238,7 +289,7 @@ class Memory:
     def forget_user(self, uid):
         """مسح كل شي تعلّمه البوت عن العضو (خصوصية)."""
         try:
-            for t in ("m_profiles", "m_user_facts", "m_aliases", "m_dm_hist"):
+            for t in ("m_profiles", "m_user_facts", "m_aliases", "m_dm_hist", "m_rapport"):
                 self._x(f"DELETE FROM {t} WHERE user_id=?", (str(uid),))
             return True
         except Exception:

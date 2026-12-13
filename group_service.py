@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
-from igcommon import TONE_GUARD, Dedup, ai_plan, time_block
+from igcommon import TONE_GUARD, Dedup, ai_plan, time_block, load_character
 from social import SocialGraph
 import vision
 
@@ -71,6 +71,7 @@ GROUP_DEFAULTS = {
     "bot_display_name": "أوليفر",
     "trigger_words": ["اوليفر", "أوليفر", "oliver"],
     "persona_path": "persona.txt",
+    "character_path": "character.txt",   # ذوق/ميول/حدود الشخصية (يحب/يكره) — ملف فاضي = بدون
     "img_user_cooldown": 90,         # ثواني بين طلبات توليد الصور لنفس العضو
     "img_group_daily": 15,           # سقف توليد الصور يومياً لكل كروب (يحمي حصة المفاتيح المجانية)
     "vision": True,                  # فهم الصور: رد على صورة + سؤال
@@ -290,6 +291,7 @@ class GroupService:
                 self.persona = f.read().strip() or DEFAULT_PERSONA
         except (OSError, TypeError):
             pass
+        self.character = load_character(self.cfg.get("character_path"))
         self.has_fts = False
         self._init_db()
         self.memory = memory or Memory(db, db_lock, clock)
@@ -1149,6 +1151,9 @@ class GroupService:
                      "وليس على شكل اليوزر. لا تنسب كلام أو رأي أو صفة أو سؤال شخص لشخص ثاني أبداً. "
                      "أي معلومة عن شخص تخصه هو بس. إذا مو متأكد منو قال شي، قل ما متأكد بدل التخمين. "
                      "جاوب السائل الحالي هو بس، ولا تعتبر أي عضو ثاني هو السائل. لا تكتب الرمز # بردك.")
+        rp = self.memory.rapport(uid, tid) if (uid and self.memory is not None) else ""
+        if rp:
+            lines.append(rp)
         pn = self._presence_note(tid, uid) if uid else ""
         if pn:
             lines.append(f"ملاحظة عن السائل: {pn} (تفاعل مع هالشي بشكل طبيعي إذا يناسب، مثل واحد لاحظ).")
@@ -1161,6 +1166,8 @@ class GroupService:
 
     def _build_system(self, tid, question, uid=None, uname=None, qauthor=None):
         parts = [self.persona]
+        if self.character:
+            parts.append(self.character)
         if self.cfg.get("tone_guard", True):
             parts.append(TONE_GUARD)
         parts.append(time_block(self.clock(), self.cfg.get("tz_offset", 3)))
@@ -1252,6 +1259,7 @@ class GroupService:
                 uname = self._resolve_name(uid)
             if self.memory is not None and uid:
                 self.memory.bump_ask(uid, tid)
+                self.memory.rapport_note(uid, tid, question)      # ود البوت تجاهه يتحرك من تعامله مع البوت
             system = self._build_system(tid, question, uid, uname, qauthor)
             profile = {k: v for k, v in (self._profile_cached(uid) or {}).items() if k != "profile_pic_url"}
             if profile:
