@@ -58,7 +58,10 @@ DEFAULTS = {
     "poll_seconds": 3,            # فحص الرسائل وقت الهدوء (ثواني)
     "poll_fast_seconds": 0.7,     # فحص الرسائل وقت النشاط (أسرع شي معقول لانستا)
     "fast_window_seconds": 120,   # كم ثانية يبقى بوضع السرعة بعد آخر رسالة
-    "pending_every": 3,           # فحص طلبات الرسائل كل كم دورة
+    "pending_every": 3,           # فحص طلبات الرسائل كل كم دورة (بالخلفية، ما يوقف الفحص الرئيسي)
+    "ig_delay": [0.1, 0.4],       # تأخير عشوائي (ثواني) قبل كل طلب انستا بعميل الفحص والردود. كان [1,3] = ~2ث ضايعة بكل طلب. 0 = بدون
+    "media_delay": [0.5, 1.5],    # نفس الشي لعميل رفع الملفات (خارج مسار الردود)
+    "slow_cycle_seconds": 4.0,    # دورة فحص أبطأ من هذا تنكتب بالسجل مع تفصيل وين راح الوقت
     "anti_dup": True,             # تنويع النصوص المكررة حتى ما تنعتبر سبام
     "ai_tier": "fast",            # fast = أسرع موديل لردود الذكاء (strong = أقوى وأبطأ)
     "max_video_mb": 80,           # أكبر حجم فيديو يرسله
@@ -1154,6 +1157,10 @@ class Bot:
         self.heavy = self.executor          # مسار الأعمال الثقيلة (يتفصل بـ attach)
         self.media_cl = None                # عميل مخصص لرفع الملفات (اختياري)
         self.last_activity = 0.0
+        self._pend_lock = threading.Lock()   # طلبات الرسائل (pending inbox) تنجلب بالخلفية
+        self._pend_busy, self._pend_ready = False, None
+        self._saved_state = None
+        self._slow_logged = 0.0
         self._top_ts = 0
         self.eco = self.ui = self.groups = self.ai = None
         self.persona = ""
@@ -1333,10 +1340,14 @@ class Bot:
             self.watermark = newest
 
     def save_state(self):
+        snap = (self.watermark, self.target_pk)
+        if snap == self._saved_state:                       # كل دورة (~كل ثانية): لا نكتب ملف إذا ما تغيّر شي
+            return
         try:
             tmp = STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps({"watermark": self.watermark, "target_pk": self.target_pk}), encoding="utf-8")
             tmp.replace(STATE_PATH)
+            self._saved_state = snap
         except Exception:
             pass
 
@@ -1384,16 +1395,44 @@ class Bot:
         return base + random.uniform(0, min(0.5, base * 0.25))
 
     # ── الفحص
-    def poll_once(self):
-        self.cycle += 1
-        threads = [(t, False) for t in self.fetch_threads(False)]
-        if self.cycle % max(1, int(self.cfg.get("pending_every") or 2)) == 0:
+    def _pending_kick(self):
+        """جلب طلبات الرسائل بالخلفية: طلب شبكة إضافي ما يؤخّر الدورة الرئيسية (النتيجة تنضم للدورة اللي بعدها)."""
+        with self._pend_lock:
+            if self._pend_busy:
+                return
+            self._pend_busy = True
+
+        def job():
+            res = None
             try:
-                threads += [(t, True) for t in self.fetch_threads(True)]
+                res = self.fetch_threads(True)
             except Exception as e:
                 if is_login_required(e):
-                    raise
-                log.debug("pending inbox: %s", e)
+                    res = e
+                else:
+                    log.debug("pending inbox: %s", e)
+            with self._pend_lock:
+                self._pend_busy = False
+                if res is not None:
+                    self._pend_ready = res
+
+        self.heavy.submit("bg:pending", job)
+
+    def _pending_take(self):
+        with self._pend_lock:
+            res, self._pend_ready = self._pend_ready, None
+        if isinstance(res, Exception):
+            raise res
+        return res or []
+
+    def poll_once(self):
+        self.cycle += 1
+        t0 = time.perf_counter()
+        threads = [(t, False) for t in self.fetch_threads(False)]
+        t_fetch = time.perf_counter()
+        if self.cycle % max(1, int(self.cfg.get("pending_every") or 2)) == 0:
+            self._pending_kick()
+        threads += [(t, True) for t in self._pending_take()]
         top = max((to_int(it.get("timestamp")) for t, _ in threads for it in (t.get("items") or [])), default=0)
         if top > self._top_ts:
             self._top_ts = top
@@ -1420,6 +1459,7 @@ class Bot:
             key = "u:" + str((users[0].get("pk") or users[0].get("pk_id") or users[0].get("id")) if len(users) == 1 else t.get("thread_id"))
             self.executor.submit(key, self._safe_handle, t, it, is_pending)
         self.watermark = max(self.watermark, newest)
+        t_dm = time.perf_counter()
         # الكروبات بعد ما انرسلت رسائل الخاص للعمال (معالجة الكروب ما تأخّر ردود الخاص)
         if self.groups and self.groups_enabled:
             for flag in (False, True):
@@ -1431,11 +1471,19 @@ class Bot:
                         if is_login_required(e) or is_throttled(e):
                             raise
                         log.exception("خطأ بمعالجة الكروبات")
+        t_groups = time.perf_counter()
         now = time.time()
         for k in [k for k, v in list(self.pending.items()) if v["exp"] < now]:
             self.pending.pop(k, None)
         self.save_state()
         self.housekeeping()
+        t_end = time.perf_counter()
+        limit = float(self.cfg.get("slow_cycle_seconds") or 0)
+        if limit and t_end - t0 > limit and now - self._slow_logged > 30:
+            self._slow_logged = now
+            log.warning("🐢 دورة فحص بطيئة %.1fث — جلب الإنبوكس %.1f | رسائل الخاص %.1f | الكروبات %.1f | مهام %.1f "
+                        "(إذا الجلب هو الكبير: بطء شبكة/تأخير طلبات ig_delay)",
+                        t_end - t0, t_fetch - t0, t_dm - t_fetch, t_groups - t_dm, t_end - t_groups)
 
     def _safe_handle(self, t, it, is_pending):
         try:
@@ -2519,7 +2567,19 @@ def ensure_moviepy_shim():
     return "shim"
 
 
-def make_client(cfg):
+def parse_delay(v, default=(0.1, 0.4)):
+    """[أقل, أكثر] ثواني (أو رقم وحيد). 0/فاضي = بدون تأخير. قيمة خربانة = الافتراضي."""
+    if v in (None, "", False, 0, 0.0):
+        return None
+    try:
+        lo, hi = (float(v), float(v)) if isinstance(v, (int, float, str)) else (float(v[0]), float(v[1]))
+    except (TypeError, ValueError, IndexError):
+        lo, hi = default
+    lo, hi = min(lo, hi), max(lo, hi)
+    return [lo, hi] if hi > 0 else None
+
+
+def make_client(cfg, role="main"):
     ensure_moviepy_shim()
     try:
         from instagrapi import Client
@@ -2529,7 +2589,10 @@ def make_client(cfg):
         sys.exit(1)
     cl = Client()
     try:
-        cl.delay_range = [1, 3]
+        cl.delay_range = parse_delay(cfg.get("media_delay" if role == "media" else "ig_delay"),
+                                     (0.5, 1.5) if role == "media" else (0.1, 0.4))
+        log.info("⚙️ تأخير طلبات انستا (%s): %s | request_timeout=%s", role, cl.delay_range or "بدون",
+                 getattr(cl, "request_timeout", "?"))
     except Exception:
         pass
     if SETTINGS_PATH.exists():

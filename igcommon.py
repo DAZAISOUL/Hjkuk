@@ -230,6 +230,17 @@ def account_line(username):
 _WD = ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد")
 
 
+_MONTHS = ("كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول",
+           "تشرين الأول", "تشرين الثاني", "كانون الأول")
+
+
+def fmt_dt(ts, tz_offset=3, seconds=True):
+    """وقت مفصّل بتوقيت العراق، نظام 12 ساعة: «الاثنين 14 كانون الأول 2026 — 5:50:12 ص» (للقروبات الجانبية/السجل)."""
+    d = _dt.datetime.fromtimestamp(float(ts), _dt.timezone(_dt.timedelta(hours=tz_offset)))
+    t = f"{d.hour % 12 or 12}:{d.minute:02d}" + (f":{d.second:02d}" if seconds else "") + (" ص" if d.hour < 12 else " م")
+    return f"{_WD[d.weekday()]} {d.day} {_MONTHS[d.month - 1]} {d.year} — {t}"
+
+
 def time_block(now, tz_offset=3):
     """سطر وعي بالوقت (الموديل ما يعرف التاريخ/الساعة): اليوم والتاريخ والفترة."""
     d = _dt.datetime.fromtimestamp(now, _dt.timezone(_dt.timedelta(hours=tz_offset)))

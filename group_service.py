@@ -19,10 +19,11 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
-from igcommon import Dedup, ai_plan, time_block, load_character, account_line, tone_guard_text
+from igcommon import Dedup, ai_plan, time_block, load_character, account_line, tone_guard_text, fmt_dt
 from social import SocialGraph
 import vision
 
@@ -320,6 +321,9 @@ class GroupService:
         self._window = {}                # آخر نافذة رسائل لكل كروب (لكشف الحذف)
         self._dest_cache = (0.0, {})
         self._warned = {}
+        self._bg_lock = threading.Lock()                 # جلب شبكة بالخلفية (خيط الفحص ما ينتظر انستا)
+        self._bg_busy, self._bg_ready = set(), {}
+        self._fwd_ids = set()                            # مرفقات انرسلت لقروب الميديا (ما نكررها)
         self._last = {"req": 0.0, "deep": 0.0, "pend": 0.0, "inact": 0.0, "prune": 0.0, "revive": 0.0}
 
     # ───────────────────────── قاعدة البيانات ─────────────────────────
@@ -733,14 +737,61 @@ class GroupService:
         self._clear_vote_codes(self._poll_key(p))
         self._send_secret_ballots(p, voters)
 
-    def _check_requests(self):
+    # ── جلب بالخلفية: كل طلب انستا = تأخير شبكة؛ لو انعمل بخيط الفحص (طلب لكل كروب كل 20 ثانية) يوقف كل الردود.
+    # الجلب بالمسار الثقيل، والمعالجة (اللي تلمس الحالة) تبقى بخيط الفحص.
+    def _bg_kick(self, name, fetch):
+        with self._bg_lock:
+            if name in self._bg_busy:
+                return False
+            self._bg_busy.add(name)
+
+        def job():
+            try:
+                res = fetch()
+            except Exception as e:                      # الأخطاء القاتلة (سيشن/throttle) تنعاد بخيط الفحص
+                res = e if self._fatal(e) else None
+                if res is None:
+                    log.debug("bg %s: %s", name, e.__class__.__name__)
+            with self._bg_lock:
+                self._bg_busy.discard(name)
+                if res is not None:
+                    self._bg_ready[name] = res
+
+        self._slow().submit(f"bg:{name}", job)
+        return True
+
+    def _bg_take(self, name):
+        with self._bg_lock:
+            res = self._bg_ready.pop(name, None)
+        if isinstance(res, Exception):
+            raise res
+        return res
+
+    def _fetch_requests(self):
+        out = {}
+        for tid, th in list(self.threads.items()):
+            if self.my_pk not in {str(x) for x in (th.get("admin_user_ids") or [])} or not self._allowed_thread(tid):
+                continue
+            p = self._participant_requests(tid)
+            if p is not None:
+                out[tid] = p
+        return out
+
+    def _requests_step(self, due):
+        if due:
+            self._bg_kick("req", self._fetch_requests)
+        got = self._bg_take("req")
+        if got is not None:
+            self._check_requests(prefetched=got)
+
+    def _check_requests(self, prefetched=None):
         for tid, th in list(self.threads.items()):
             admins = {str(x) for x in (th.get("admin_user_ids") or [])}
             if self.my_pk not in admins:
                 continue                      # البوت مو أدمن (أو البيانات ناقصة): ما نفترض الصلاحية
             if not self._allowed_thread(tid):
                 continue
-            pending = self._participant_requests(tid)
+            pending = self._participant_requests(tid) if prefetched is None else prefetched.get(tid)
             if pending is None:
                 continue
             for blocked in list(pending):
@@ -1966,11 +2017,15 @@ class GroupService:
     def _is_dest(self, tid):
         return str(tid) in {str(v) for v in self._dests().values()}
 
-    def _audit(self, text):
+    def _fdt(self, ts=None):
+        """وقت مفصّل بتوقيت العراق (12 ساعة) للرسائل اللي تنرسل لقروبات السجل/الرسائل/الميديا."""
+        return fmt_dt(self.clock() if ts is None else ts, self.cfg.get("tz_offset", 3))
+
+    def _audit(self, text, ts=None):
         """سجل الإدارة (طرد/قبول/رفض/تغييرات) → قروب السجل فقط، مو القروب الأساسي."""
         dest = self._dest("log")
         if dest:
-            self._safe_send(text, dest)
+            self._safe_send(f"{text}\n🕐 {self._fdt(ts)} (بتوقيت العراق)", dest)
 
     _TYPE_AR = {"text": "نص", "media": "صورة/فيديو", "clip": "ريلز", "media_share": "منشور",
                 "felix_share": "فيديو IGTV", "voice_media": "بصمة صوتية", "link": "رابط",
@@ -2007,8 +2062,10 @@ class GroupService:
         if typ == "media":
             dig = GroupService._dig
             vv = dig(item.get("media") or item, "video_versions")
-            if isinstance(vv, list) and vv and isinstance(vv[0], dict) and vv[0].get("url"):
-                return "video", str(vv[0]["url"]), ""
+            vids = [v for v in vv if isinstance(v, dict) and v.get("url")] if isinstance(vv, list) else []
+            if vids:                                       # أعلى دقة (max يرجع الأول عند التساوي)
+                best = max(vids, key=lambda v: int(v.get("width") or 0) * int(v.get("height") or 0))
+                return "video", str(best["url"]), ""
             cands = (dig(item.get("media") or item, "image_versions2") or {}).get("candidates") \
                 if isinstance(dig(item.get("media") or item, "image_versions2"), dict) else None
             if cands:
@@ -2029,12 +2086,21 @@ class GroupService:
                     return "link", "", f"https://www.instagram.com/{path}/{code}/"
         return None, "", ""
 
+    @staticmethod
+    def _is_video_item(item):
+        """فيديو حتى لو رابطه ما وصل بالإنبوكس (وقتها _media_target يرجّع الصورة المصغّرة وتنحسب «صورة» بالغلط)."""
+        node = item.get("media") or item
+        dig = GroupService._dig
+        return bool(dig(node, "video_versions") or item.get("video_url") or dig(node, "video_duration")
+                    or dig(node, "video_dash_manifest") or dig(node, "media_type") == 2)
+
     def _observe_edit(self, tid, item, uname):
         event = self._snapshot(tid, item, uname)
         if event:
             dest = self._dest("messages")
             if dest:
-                self._safe_send(f"📝 تعديل رسالة\nالكروب: {self._title(tid)}\nالعضو: @{uname}\n{event[1]}", dest)
+                self._safe_send(f"📝 تعديل رسالة\nالكروب: {self._title(tid)}\nالعضو: @{uname}\n{event[1]}\n"
+                                f"🕐 أُرسلت: {self._fdt(item_ts(item))}\n✏️ عُدّلت: {self._fdt()} (بتوقيت العراق)", dest)
 
     def _observe_media(self, tid, item, uname):
         typ = item.get("item_type")
@@ -2050,30 +2116,65 @@ class GroupService:
                 self._log_event(tid, "media_seen", "غير مقروء", item.get("user_id", ""), uname, iid)
                 dest = self._dest("media")
                 if dest and str(dest) != str(tid):
-                    self._safe_send(f"📎 {self._title(tid)} — @{uname}\n(مرفق ما قدرت أنسخه)", dest)
+                    self._safe_send(f"📎 {self._title(tid)} — @{uname}\n(مرفق ما قدرت أنسخه)\n"
+                                    f"🕐 أُرسل: {self._fdt(item_ts(item))} (بتوقيت العراق)", dest)
             return
         self._log_event(tid, "media_seen", f"نوع المرفق: {typ}", item.get("user_id", ""), uname, iid)
-        self._forward_media(tid, kind, url, link, f"📎 {self._title(tid)} — @{uname}")
+        self._forward_media(tid, kind, url, link, f"📎 {self._title(tid)} — @{uname}", item,
+                            [f"🕐 أُرسل: {self._fdt(item_ts(item))} (بتوقيت العراق)"])
 
-    def _forward_media(self, tid, kind, url, link, caption):
+    def _resolve_video(self, tid, item):
+        """الإنبوكس أحياناً ينزّل الفيديو بدون رابطه؛ نجيب الرسالة من صفحة الكروب نفسه (أكمل) ونفتّش عن الرابط."""
+        iid = str(item.get("item_id") or "")
+        for it in self._get_raw_items(tid, 30):
+            if str(it.get("item_id") or "") == iid:
+                kind, url, _ = self._media_target(it)
+                return url if kind == "video" else ""
+        return ""
+
+    def _forward_media(self, tid, kind, url, link, head, item=None, stamps=()):
+        """head = سطر العنوان، stamps = سطور الوقت. النوع (🎬 فيديو / 🖼 صورة) ينكتب صريح حتى ما ينخربط."""
         dest = self._dest("media")
         if not dest or str(dest) == str(tid):
             return
+        iid = str((item or {}).get("item_id") or "")
+        if iid:
+            if iid in self._fwd_ids:                       # نفس المرفق ما ينرسل مرتين
+                return
+            if len(self._fwd_ids) > 2000:
+                self._fwd_ids.clear()
+            self._fwd_ids.add(iid)
+        want_video = bool(item) and kind != "link" and self._is_video_item(item)
+        log.info("📎 ميديا: item=%s نوع=%s فيديو=%s", iid, (item or {}).get("item_type"), want_video or kind == "video")
 
         def _job():
-            if kind == "link" or not url:
+            k, u = kind, url
+            if want_video and k != "video":                # وصلنا صورة مصغّرة بس: نحاول نجيب الفيديو الحقيقي
+                try:
+                    real = self._resolve_video(tid, item)
+                except Exception as e:
+                    if self._fatal(e):
+                        raise
+                    real = ""
+                if real:
+                    k, u = "video", real
+            label = ("🎬 فيديو" if k == "video" else
+                     "🎬 فيديو (انلقت صورته المصغّرة بس، ما انلقى رابط الفيديو)" if want_video else
+                     f"🔗 {self._type_ar((item or {}).get('item_type'))}" if k == "link" else "🖼 صورة")
+            caption = "\n".join([head, label, *stamps])
+            if k == "link" or not u:
                 self._safe_send(f"{caption}\n{link}" if link else caption, dest)
                 return
             copy = getattr(self.host, "copy_media", None)
             copied = False
             if copy:
                 try:
-                    copied = bool(copy(dest, url, kind, int(self.cfg["media_forward_mb"])))
+                    copied = bool(copy(dest, u, k, int(self.cfg["media_forward_mb"])))
                 except Exception as e:
                     if self._fatal(e):
                         raise
                     log.warning("تعذّر نسخ المرفق لقروب الميديا: %s", e.__class__.__name__)
-            self._safe_send(caption if copied else f"{caption}\n(رابط مباشر مؤقت) {url}", dest)
+            self._safe_send(caption if copied else f"{caption}\n(رابط مباشر مؤقت) {u}", dest)
 
         self._slow().submit(f"m:{dest}", _job)
 
@@ -2102,7 +2203,7 @@ class GroupService:
         if self._last_action.get(key, 0) > self.clock() - 90:    # نفس النص حرفياً خلال 90 ثانية = تكرار
             return
         self._last_action[key] = self.clock()
-        self._audit(f"📋 {self._title(tid)}\n{desc}")
+        self._audit(f"📋 {self._title(tid)}\n{desc}", ts=item_ts(item))
 
     def _detect_deleted(self, tid, items):
         """رسالة اختفت من النافذة وهي أحدث من أقدم رسالة موجودة = انحذفت. نتأكد على تمريرتين."""
@@ -2138,13 +2239,15 @@ class GroupService:
         lines = ["🗑 رسالة محذوفة", f"الكروب: {self._title(tid)}", f"العضو: @{uname}", f"النوع: {self._type_ar(typ)}"]
         if text:
             lines.append(f"المحتوى: {text[:700]}")
+        lines += [f"🕐 أُرسلت: {self._fdt(ts)}", f"🗑 انحذفت (اكتُشف الحذف): {self._fdt()} (بتوقيت العراق)"]
         self._log_event(tid, "deleted", (text or typ)[:300], uid, uname, item.get("item_id", ""))
         self._safe_send("\n".join(lines), dest)
         kind, url, link = self._media_target(item)
         already = self._x("SELECT 1 FROM g_events WHERE kind='media_seen' AND item_id=?",
                           (str(item.get("item_id", "")),), "one")
         if kind and not already:                       # نسخناه وقت الإرسال؟ لا نكرره بالميديا (الإشعار بقروب الرسائل)
-            self._forward_media(tid, kind, url, link, f"🗑 مرفق محذوف — {self._title(tid)} — @{uname}")
+            self._forward_media(tid, kind, url, link, f"🗑 مرفق محذوف — {self._title(tid)} — @{uname}", item,
+                                [f"🕐 أُرسل: {self._fdt(ts)}", f"🗑 اكتُشف الحذف: {self._fdt()} (بتوقيت العراق)"])
 
     def _check_inactivity(self):
         now = self.clock()
@@ -2496,7 +2599,8 @@ class GroupService:
                         raise
                     log.exception("خطأ بكشف الرسائل المحذوفة")
 
-    def _scan_pending_spam(self):
+    def _fetch_pending_spam(self):
+        out = []
         for ep in ("direct_v2/pending_inbox/", "direct_v2/spam_inbox/"):
             try:
                 js = self._raw(ep, params={"persistentBadging": "true", "use_unified_inbox": "true"})
@@ -2507,22 +2611,41 @@ class GroupService:
                 continue
             threads = ((js or {}).get("inbox") or {}).get("threads") or []
             if threads:
-                self.process_threads(threads, is_pending=True)
+                out.append(threads)
+        return out
+
+    def _scan_pending_spam(self):
+        for threads in self._fetch_pending_spam():
+            self.process_threads(threads, is_pending=True)
+
+    def _pending_step(self, due):
+        if due:
+            self._bg_kick("pend", self._fetch_pending_spam)
+        for threads in self._bg_take("pend") or []:
+            self.process_threads(threads, is_pending=True)
+
+    def _fetch_deep(self):
+        return {tid: self._get_raw_items(tid, 100) for tid in {p["thread_id"] for p in self.polls.values()}}
+
+    def _deep_step(self, due):
+        if due and self.polls:
+            self._bg_kick("deep", self._fetch_deep)
+        for tid, items in (self._bg_take("deep") or {}).items():
+            self._tally_votes(tid, items)
 
     def tick(self):
         if not self.cfg["enabled"]:
             return
         now = self.clock()
         steps = []
-        if now - self._last["req"] >= self.cfg["request_check_seconds"]:
-            self._last["req"] = now
-            steps.append(self._check_requests)
-        if now - self._last["deep"] >= self.cfg["deep_scan_seconds"]:
-            self._last["deep"] = now
-            steps.append(self._deep_scan)
-        if now - self._last["pend"] >= self.cfg["pending_scan_seconds"]:
-            self._last["pend"] = now
-            steps.append(self._scan_pending_spam)
+        due = {}
+        for key, cfg_key in (("req", "request_check_seconds"), ("deep", "deep_scan_seconds"),
+                             ("pend", "pending_scan_seconds")):
+            due[key] = now - self._last[key] >= self.cfg[cfg_key]
+            if due[key]:
+                self._last[key] = now
+        for key, fn in (("req", self._requests_step), ("deep", self._deep_step), ("pend", self._pending_step)):
+            steps.append(partial(fn, due[key]))
         steps += [self._evaluate_polls, self._run_tasks]
         if now - self._last["inact"] >= self.cfg["inactivity_check_seconds"]:
             self._last["inact"] = now
@@ -2539,11 +2662,7 @@ class GroupService:
             except Exception as e:
                 if self._fatal(e):
                     raise
-                log.exception("tick step failed: %s", getattr(step, "__name__", "?"))
-
-    def _deep_scan(self):
-        for tid in {p["thread_id"] for p in self.polls.values()}:
-            self._tally_votes(tid, self._get_raw_items(tid, 100))
+                log.exception("tick step failed: %s", getattr(getattr(step, "func", step), "__name__", "?"))
 
     def stats(self):
         def one(sql):

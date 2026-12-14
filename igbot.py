@@ -125,7 +125,7 @@ def main():
     media = None
     if cfg.get("media_client", True):
         try:
-            media = dm_core.make_client(cfg)         # جلسة ثانية لرفع الملفات فقط
+            media = dm_core.make_client(cfg, role="media")   # جلسة ثانية لرفع الملفات فقط
         except (SystemExit, Exception):
             media = None
             log.warning("ما انفتح عميل الرفع المستقل — الرفع يمر بنفس العميل (أبطأ)")
