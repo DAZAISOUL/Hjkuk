@@ -337,6 +337,10 @@ def texts(sent):
     return "\n".join(s[2] for s in sent if s[0] == "text")
 
 
+def plain(t):
+    return t.replace("\u200e", "").replace("\u200f", "").replace("\u2068", "").replace("\u2069", "")
+
+
 def kinds(sent):
     return [s[0] for s in sent]
 
@@ -581,7 +585,7 @@ check("ريلز حساب خاص ← رفض", "حساب خاص" in texts(s) and "
 check("ريلز حساب خاص ← ما جرب yt-dlp", YT["info_calls"] == 0, str(YT["info_calls"]))
 W.users["empty"] = {"pk": "335", "pk_id": "335", "username": "empty", "is_private": False}
 s = say(b, cl, 222, "alice", "ستوري empty")
-check("ما عنده ستوريات", "ما عند @empty ستوريات" in texts(s), texts(s))
+check("ما عنده ستوريات", "ما عند @empty ستوريات" in plain(texts(s)), texts(s))
 s = say(b, cl, 222, "alice", "https://www.instagram.com/stories/highlights/17890/")
 check("هايلايت غير مدعوم", "الهايلايت غير مدعوم" in texts(s), texts(s))
 
@@ -636,18 +640,10 @@ expected = [
 for e in expected:
     check(f"tt_render يحتوي «{e}»", e in tx, "")
 check("tt_render تعديل اليوزر بالتاريخ", re.search(r"تعديل اليوزر: 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d UTC", tx) is not None, tx)
-check("tt بعده قائمة المتابعين", "1️⃣ المتابعين" in tx and "2️⃣ يتابعهم" in tx, tx)
+check("tt: أعداد فقط بدون قائمة متابعين", "المتابعين: 893" in tx and "يتابع: 5" in tx and "1️⃣" not in tx and not b.pending, tx)
 
-# قوائم تيك توك عبر tikwm
-HTTP.tikwm = {"followers": {"code": 0, "data": {"followers": [{"unique_id": "f1", "nickname": "Fan One"}, {"unique_id": "f2", "nickname": ""}],
-                                              "hasMore": False}},
-              "following": {"code": 0, "data": {"followings": [{"unique_id": "g1", "nickname": "G"}], "hasMore": False}}}
 s = say(b, cl, 222, "alice", "1")
-tx = texts(s)
-plain = tx.replace("\u200e", "").replace("\u2068", "").replace("\u2069", "")
-check("tikwm متابعين", "@f1 — Fan One" in plain and "@f2" in plain, tx)
-s = say(b, cl, 222, "alice", "2")
-check("متابعة مقيّدة ← رسالة تقييد", "مقيدة" in texts(s) and "@g1" not in texts(s), texts(s))
+check("tt: «1» بعد البروفايل ما يفتح قائمة", "@f1" not in texts(s), texts(s))
 
 # حالات ثانية
 for u, needle in (("ghost", "غير موجود على تيك توك"), ("gone", "مبند (محظور) أو موقف تنشيطه أو محذوف"),
@@ -736,13 +732,14 @@ for e in ("اسم المستخدم: carol", "المعرف: 444", "الاسم: Ca
           "حساب موثق: نعم ✅", "نوع الحساب: صانع محتوى", "التصنيف: Artist", "• @V6IL9V"):
     check(f"ig_render «{e}»", e in tx, tx)
 check("ig_render ما يعرض الايميل/الهاتف", "c@x.com" not in tx and "+1" not in tx)
+check("ig قائمة: بدون متابعين/يتابعهم فرديين", "2️⃣ ستوريات الحساب" in tx and "1️⃣ المتابعين" not in tx, tx)
+cl.calls.clear()
 s = say(b, cl, 222, "alice", "1")
-tx = texts(s)
-check("ig متابعين: كل الموجود (حتى 150)", "(50)" in tx and "@fan49" in tx and "instagram.com" not in tx, tx[:200])
+tx = plain(texts(s))
+check("ig يتابعهم وما يتابعونه (فحص مباشر لأن عدد المتابعين المعلن أكبر)", "@idol0" in tx and "@idol2" in tx and "فحص مباشر" in tx and "@fan0" not in tx, tx)
+check("ig الفحص بالمعرّف عبر البحث", any(c[0] == "friendships/444/followers/" and (c[2] or {}).get("query") == "idol0" for c in cl.calls if len(c) > 2), str(cl.calls[:4]))
 s = say(b, cl, 222, "alice", "2")
-check("ig يتابعهم", "@idol0" in texts(s) and "@idol2" in texts(s), texts(s))
-s = say(b, cl, 222, "alice", "3")
-check("ig خيار 3 ← ستوريات", "ستوريات @carol" in texts(s) or "ما عند @carol ستوريات" in texts(s), texts(s))
+check("ig خيار 2 ← ستوريات", "ستوريات @carol" in plain(texts(s)) or "ما عند @carol ستوريات" in plain(texts(s)), texts(s))
 # حساب خاص
 W.users["pvt"] = dict(W.users["carol"], pk="445", pk_id="445", username="pvt", is_private=True)
 W.forbidden_lists.add("445")

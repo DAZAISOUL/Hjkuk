@@ -132,12 +132,23 @@ class FollowCmdTests(Base):
         self.say(".غير متابعين 2")
         ok(len(self.images) == 1 and any("4 من 6" in t for t in self.cl.texts("G1")))
 
-    def test_followers_and_following(self):
+    def test_removed_commands_point_to_remaining(self):
         self.say(".متابعيني")
         self.say(".اتابع")
-        ok(len(self.images) == 2)
+        ok(len(self.images) == 0, "ما ترسم قوائم فردية")
         t = self.cl.texts("G1")
-        ok("متابعيه" in t[0] and "2" in t[0] and "اللي يتابعهم" in t[1], t)
+        ok(len(t) == 2 and ".ما يتابعوني" in t[0] and ".غير متابعين" in t[0], t)
+
+    def test_incomplete_followers_verified_not_false_positive(self):
+        """قائمة المتابعين ناقصة (انستا قطعها) ← ما يظهر اللي يتابعك فعلاً."""
+        self.followers = [{"pk": "201", "username": "user1"}]          # القائمة ناقصة: user3 يتابعه فعلاً
+        self.host.owner_info = lambda: {"follower_count": 2, "following_count": 1}
+        really = {"201", "203"}
+        self.host.follows_owner = lambda pk, un: pk in really
+        self.say(".غير متابعين")
+        t = "\n".join(self.cl.texts("G1"))
+        ok("4 من 6" in t and "فحص مباشر" in t and "استبعدت 1" in t, t)
+        ok("instagram.com/user3" not in t and "instagram.com/user2" in t, t)
 
     def test_text_fallback_when_card_fails(self):
         del self.host.send_image
@@ -154,7 +165,7 @@ class FollowCmdTests(Base):
         def boom(kind):
             raise RuntimeError("x")
         self.host.follow_list = boom
-        self.say(".متابعيني")
+        self.say(".غير متابعين")
         ok(any("تعذّر" in t for t in self.cl.texts("G1")))
 
 

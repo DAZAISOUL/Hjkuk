@@ -23,7 +23,8 @@ from functools import partial
 from types import SimpleNamespace
 
 from botmemory import MESSAGES_DDL, Memory
-from igcommon import Dedup, ai_plan, time_block, load_character, account_line, tone_guard_text, fmt_dt
+from igcommon import (Dedup, ai_plan, time_block, load_character, account_line, tone_guard_text, fmt_dt,
+                      follow_gap, gap_notes, utag)
 from social import SocialGraph
 import vision
 
@@ -1793,9 +1794,13 @@ class GroupService:
                           ".مين ما يتابعني", ".من ما يتابعني", ".مين لا يتابعني", ".nonfollowers")),
         ("notback", (".ما يتابعوني", ".غير مبادلين", ".يتابعهم ولا يتابعوني", ".اللي ما يتابعوني", ".ما يبادلون",
                      ".notfollowingback")),
-        ("followers", (".متابعيني", ".المتابعين", ".قائمة المتابعين", ".followers")),
-        ("following", (".اتابع", ".يتابعون", ".اللي اتابعهم", ".following")),
+        # قوائم المتابعين/المتابَعين الفردية انشالت (اسم اسم): الأمر يردّ بتنبيه للأوامر الباقية بدل ما يسكت
+        ("removed", (".متابعيني", ".المتابعين", ".قائمة المتابعين", ".followers",
+                     ".اتابع", ".يتابعون", ".اللي اتابعهم", ".following")),
     )
+    _REMOVED_MSG = ("ℹ️ قوائم «المتابعين» و«اللي اتابعهم» انشالت (كانت تعرض اسم اسم). الباقي:\n"
+                    "• .ما يتابعوني — حسابات تتابعها وهي ما تتابعك\n"
+                    "• .غير متابعين — أعضاء الكروب اللي ما يتابعونك")
 
     def _parse_follow_cmd(self, command):
         m = re.fullmatch(r"(.+?)(?:\s+([0-9٠-٩]{1,3}))?", command.strip())
@@ -1809,6 +1814,9 @@ class GroupService:
         return None
 
     def _follow_cmd(self, th, tid, item, kind, page):
+        if kind == "removed":
+            self._reply(self._REMOVED_MSG, tid, item)
+            return True
         if not getattr(self.host, "follow_list", None):
             self._reply("⚠️ هذا الأمر غير مدعوم بهذي النسخة.", tid, item)
             return True
@@ -1837,11 +1845,23 @@ class GroupService:
             if self._fatal(e):
                 raise
 
+    def _read_follow(self, kind):
+        """(قائمة, كاملة؟). لو المضيف ما يعرف يقول إذا انقطعت القراءة نعتبرها كاملة (النسخ القديمة)."""
+        fn = getattr(self.host, "follow_list_ex", None)
+        if fn:
+            return fn(kind)
+        return self.host.follow_list(kind), True
+
     def _follow_job_inner(self, tid, kind, page, members, item):
         host, size = self.host, max(2, int(self.cfg["follow_page_size"]))
         owner = str(getattr(host, "owner_username", "") or self.owner_pk or "المالك")
         try:
-            src = host.follow_list("following" if kind in ("following", "notback") else "followers")
+            info = (getattr(host, "owner_info", None) or (lambda: {}))() or {}
+        except Exception:
+            info = {}
+        try:
+            fers, fers_done = self._read_follow("followers")
+            fing, fing_done = self._read_follow("following") if kind == "notback" else ([], True)
         except Exception as e:
             if self._fatal(e):
                 raise
@@ -1849,34 +1869,32 @@ class GroupService:
             self._safe_send("⚠️ تعذّر جلب القائمة الحين. إذا حسابك خاص لازم البوت يتابعك. جرّب بعد شوي.", tid)
             return
         total_members = len(members)
+        if kind == "nonfollowers" and not fers and members:
+            self._safe_send("⚠️ القائمة رجعت فاضية — غالباً حسابك خاص والبوت ما يتابعك، أو انستا حدّ الطلبات.", tid)
+            return
+        if kind == "notback" and not fing and (info.get("following_count") or 0) > 0:
+            self._safe_send("⚠️ القائمة رجعت فاضية — غالباً حسابك خاص والبوت ما يتابعك، أو انستا حدّ الطلبات.", tid)
+            return
+        fo = getattr(host, "follows_owner", None)
+        verify = (lambda u: fo(self._pk(u), str(u.get("username") or ""))) if fo else None
+        gap_args = dict(verify=verify, verify_max=int(self.cfg.get("verify_max") or 120),
+                        verify_seconds=float(self.cfg.get("verify_seconds") or 45))
         if kind == "notback":
-            try:
-                fers = host.follow_list("followers")
-            except Exception as e:
-                if self._fatal(e):
-                    raise
-                self._safe_send("⚠️ تعذّر جلب القائمة الحين. جرّب بعد شوي.", tid)
-                return
-            back = {self._pk(u) for u in fers}
-            rows_src = [u for u in src if self._pk(u) not in back]
+            res = follow_gap(fing, fers, fing_done, fers_done, info.get("following_count"),
+                             info.get("follower_count"), **gap_args)
             title, sub = "يتابعهم حسابك وما يتابعونه", f"@{owner}"
-        elif kind == "nonfollowers":
-            if not src and members:
-                self._safe_send("⚠️ القائمة رجعت فاضية — غالباً حسابك خاص والبوت ما يتابعك، أو انستا حدّ الطلبات.", tid)
-                return
-            have = {self._pk(u) for u in src} | {str(u.get("username") or "").lower() for u in src}
-            rows_src = [u for u in members if self._pk(u) not in have
-                        and str(u.get("username") or "").lower() not in have]
-            title, sub = "غير متابعين حسابك", f"{self._title(tid)} · @{owner}"
+            notes = gap_notes(res)
         else:
-            rows_src = list(src)
-            title = "متابعو حسابك" if kind == "followers" else "اللي يتابعهم حسابك"
-            sub = f"@{owner}"
+            res = follow_gap(members, fers, True, fers_done, None, info.get("follower_count"), **gap_args)
+            title, sub = "غير متابعين حسابك", f"{self._title(tid)} · @{owner}"
+            notes = gap_notes(res, base_word="عضو", other_word="من متابعيك")
+        rows_src = res["rows"]
         pages = max(1, -(-len(rows_src) // size))
         page = min(page, pages)
         chunk = rows_src[(page - 1) * size: page * size]
         rows = self._follow_rows(chunk)
         stats, summary = self._follow_stats(kind, rows_src, total_members, owner)
+        summary += "\n" + "\n".join(notes)
         links = self._links_block(chunk, (page - 1) * size)
         if links:
             summary += "\n" + links
@@ -1899,8 +1917,7 @@ class GroupService:
 
     @staticmethod
     def _cmd_name(kind):
-        return {"nonfollowers": "غير متابعين", "followers": "متابعيني", "following": "اتابع",
-                "notback": "ما يتابعوني"}[kind]
+        return {"nonfollowers": "غير متابعين", "notback": "ما يتابعوني"}[kind]
 
     def _links_block(self, users, offset=0):
         """روابط بروفايل مرتبة (LTR) لأول 12 حساب بالصفحة، تسهّل الضغط بدل كتابة اليوزر."""
@@ -1910,31 +1927,13 @@ class GroupService:
         return "🔗 روابط:\n" + "\n".join(f"{LRM}{offset + i + 1}. instagram.com/{u['username']}" for i, u in enumerate(users))
 
     def _follow_stats(self, kind, rows_src, total_members, owner):
+        who = utag(owner)
+        n = len(rows_src)
         if kind == "notback":
-            n = len(rows_src)
-            return ([(n, "ما يتابعونك", True)], f"📊 يتابعهم @{owner} وما يتابعونه: {n}")
-        if kind == "nonfollowers":
-            n = len(rows_src)
-            pct = f"{round(100 * (total_members - n) / total_members)}%" if total_members else "—"
-            return ([(n, "غير متابعين", True), (total_members, "إجمالي الأعضاء"), (pct, "نسبة المتابعة")],
-                    f"📊 غير متابعين @{owner}: {n} من {total_members} عضو ({pct} يتابعونه)")
-        info = {}
-        try:
-            info = (getattr(self.host, "owner_info", None) or (lambda: {}))() or {}
-        except Exception:
-            info = {}
-        fol, fng = info.get("follower_count"), info.get("following_count")
-        total = len(rows_src)
-        try:
-            from cards import abbr
-        except Exception:
-            def abbr(x):
-                return str(x)
-        stats = [(abbr(fol if fol is not None else total), "متابِعون", kind == "followers"),
-                 (abbr(fng if fng is not None else "—"), "يتابع", kind == "following"),
-                 (abbr(total), "معروضة بالقائمة")]
-        word = "متابعيه" if kind == "followers" else "اللي يتابعهم"
-        return stats, f"📊 {word} @{owner}: {total}" + (f" من أصل {fol}" if kind == "followers" and fol else "")
+            return ([(n, "ما يتابعونك", True)], f"📊 حسابات يتابعها {who} وهي ما تتابعه: {n}")
+        pct = f"{round(100 * (total_members - n) / total_members)}%" if total_members else "—"
+        return ([(n, "غير متابعين", True), (total_members, "إجمالي الأعضاء"), (pct, "نسبة المتابعة")],
+                f"📊 غير متابعين {who}: {n} من {total_members} عضو ({pct} يتابعونه)")
 
     # ───────────────────────── رصد ───────────────────────────
     def _snapshot(self, tid, item, username):

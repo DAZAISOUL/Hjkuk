@@ -5,7 +5,7 @@
 
   🎬 رابط/شير ريلز أو فيديو تيك توك  ← قائمة جودات ← يرسل الفيديو
   📸 ستوري <يوزر> أو رابط ستوري        ← ستوريات انستا
-  🎵 تيك <يوزر>  /  📷 انستا <يوزر>    ← معلومات الحساب + حالته + قوائم المتابعين
+  🎵 تيك <يوزر>  /  📷 انستا <يوزر>    ← معلومات الحساب + حالته (انستا: + يتابعهم وما يتابعونه)
   🔒 كل شي مشروط بمتابعة حساب المالك (follow_username) + حساب البوت نفسه (بالمعرّف، يشتغل حتى لو تغيّرت اليوزرات)
 
 (نواة التحميل — تُستخدم من igbot.py مع نظام النقاط ومجموعات ايجة)
@@ -36,7 +36,8 @@ CONFIG_PATH = DATA / "config.json"
 STATE_PATH = DATA / "state.json"
 SETTINGS_PATH = DATA / "ig_settings.json"
 COOKIES_PATH = DATA / "ig_cookies.txt"
-from igcommon import Dedup, VarDict, ai_plan, time_block, load_character, account_line, tone_guard_text  # noqa: E402
+from igcommon import (Dedup, VarDict, ai_plan, time_block, load_character, account_line, tone_guard_text,  # noqa: E402
+                      follow_gap, gap_notes, utag, ltr, iso)
 import vision  # noqa: E402
 
 TMP_DIR = DATA / "tmp"
@@ -65,14 +66,15 @@ DEFAULTS = {
     "anti_dup": True,             # تنويع النصوص المكررة حتى ما تنعتبر سبام
     "ai_tier": "fast",            # fast = أسرع موديل لردود الذكاء (strong = أقوى وأبطأ)
     "max_video_mb": 80,           # أكبر حجم فيديو يرسله
-    "list_limit": 30,             # عدد الأسماء بقوائم تيك توك
     "list_default": 150,          # قوائم انستا: العدد الافتراضي (المستخدم يحدد: «1 300»)
     "list_max": 600,              # أقصى عدد يقدر المستخدم يطلبه
     "list_links_max": 10,         # روابط بروفايل مع كل اسم لو القائمة بهالحجم أو أقل
     "list_scan_max": 3000,        # أقصى قراءة لقائمتي المتابعين/المتابَعين لمقارنة «ما يتابعونه»
+    "follow_scan_seconds": 90,    # أقصى وقت لقراءة قائمة متابعين وحدة (بعده تنعتبر ناقصة وتنفحص الأسماء لحالها)
+    "verify_max": 120,            # أقصى عدد حسابات ينفحصون واحد واحد لما قائمة المتابعين تطلع ناقصة
+    "verify_seconds": 45,         # أقصى وقت لهالفحص (اللي ما لحق ينفحص ما ينعرض)
     "story_max": 10,              # أكبر عدد ستوريات بالمرة
     "pending_ttl_min": 15,        # صلاحية قائمة الاختيارات
-    "tikwm_lists": True,          # قوائم متابعين تيك توك عبر tikwm (تجريبي)
     "username": "",               # اختياري: دخول بيوزر وباسورد إذا السيشن ما اشتغل
     "password": "",
     "mode": "both",               # dm = تحميل فقط | groups = كروبات فقط | both = الاثنين
@@ -321,19 +323,17 @@ M = VarDict({
     "err_generic": ["❌ صار خطأ وما قدرت أكمل. تأكد من الرابط وجرب مرة ثانية.", "❌ ما كملت العملية، تأكد من الرابط وحاول مرة ثانية.", "❌ صار شي غلط، شيّك على الرابط وجرب ثانية."],
     "tt_blocked": "⚠️ تيك توك حاظر الطلب مؤقتاً (كابتشا/حد طلبات). جرب بعد شوي.",
     "unsupported_highlights": "ℹ️ الهايلايت غير مدعوم حالياً، ارسل يوزر الحساب لتحميل ستوريات اليوم.",
-    "no_stories": "ما عند @{user} ستوريات حالياً.",
-    "no_stories_private": "🔒 @{user} حساب خاص وما أقدر أشوف ستورياته.",
-    "platform_menu": ["🔎 @{user} — شنو تريد؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا",
-                      "🔎 @{user} — شنو اسوي بيه؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا",
-                      "🔎 تريد شنو من @{user}؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا"],
-    "after_tt_menu": "تريد شي زيادة؟\n1️⃣ المتابعين\n2️⃣ يتابعهم",
-    "after_ig_menu": ["تريد شي زيادة؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب\n4️⃣ يتابعهم وما يتابعونه\n(للعدد: رقم ثم عدد، مثال: 1 200)",
-                      "شي ثاني؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب\n4️⃣ يتابعهم وما يتابعونه\n(مثال: 2 300 = أول 300)",
-                      "تريد أكثر؟\n1️⃣ المتابعين\n2️⃣ يتابعهم\n3️⃣ ستوريات الحساب\n4️⃣ يتابعهم وما يتابعونه\n(تكدر تحدد العدد: 1 150)"],
-    "lists_off": "ℹ️ قوائم تيك توك معطّلة بالإعدادات.",
-    "tt_following_restricted": "🚫 قائمة اللي يتابعهم مقيدة من صاحب الحساب.",
-    "tt_lists_fail": "⚠️ ما قدرت أجيب القائمة (تيك توك يحتاج توقيع وتسجيل دخول، والخدمة الخارجية ما ردت).",
-    "list_empty": "القائمة فاضية أو مخفية من صاحب الحساب.",
+    "no_stories": "ما عند \u200e@{user}\u200e ستوريات حالياً.",
+    "no_stories_private": "\u200f🔒 \u200e@{user}\u200e حساب خاص وما أقدر أشوف ستورياته.",
+    "platform_menu": ["\u200f🔎 \u200e@{user}\u200e — شنو تريد؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا",
+                      "\u200f🔎 \u200e@{user}\u200e — شنو اسوي بيه؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا",
+                      "🔎 تريد شنو من \u200e@{user}\u200e؟\n1️⃣ معلومات تيك توك\n2️⃣ معلومات انستا\n3️⃣ ستوريات انستا"],
+    "after_ig_menu": ["تريد شي زيادة؟\n1️⃣ يتابعهم وما يتابعونه (اللي يتابعهم الحساب وهم ما يتابعونه)\n2️⃣ ستوريات الحساب\n(للعدد: رقم ثم عدد، مثال: \u200e1 200\u200e)",
+                      "شي ثاني؟\n1️⃣ يتابعهم وما يتابعونه\n2️⃣ ستوريات الحساب\n(مثال: \u200e1 300\u200e = أول 300 حساب)",
+                      "تريد أكثر؟\n1️⃣ يتابعهم وما يتابعونه (أسماء ما تبادله المتابعة)\n2️⃣ ستوريات الحساب\n(تكدر تحدد العدد: \u200e1 150\u200e)"],
+    "gap_verifying": "⏳ انستا ما رجّع القائمة كاملة، أتأكد من {n} حساب واحد واحد حتى ما يطلع عندك أحد يتابعه فعلاً. أمهلني شوي.",
+    "gap_all_back": "✅ كل اللي يتابعهم \u200e@{who}\u200e يتابعونه (قارنت القائمتين).",
+    "list_empty": "ℹ️ ما لقيت قائمة أقرأها: فاضية أو مخفية من صاحب الحساب.",
     "list_private": "🔒 الحساب خاص وما أقدر أشوف قوائمه.",
     "no_funds": ("💸 رصيدك ما يكفي — المطلوب {cost} نقطة ورصيدك {bal}.\n"
                  "اكتب «يومي» تاخذ راتبك، أو «مهام» تشوف كيف تجمع نقاط."),
@@ -721,15 +721,15 @@ def tk(d, key):
 def tt_render(res, brand):
     st, uname, code = res["status"], res["username"], res.get("code")
     if st == "notfound":
-        return f"❌ @{uname} غير موجود على تيك توك\nاليوزر غلط أو الحساب انحذف."
+        return f"{RLM}❌ {utag(uname)} غير موجود على تيك توك\nاليوزر غلط أو الحساب انحذف."
     if st == "unavailable":
-        return (f"🚫 @{uname} مو ظاهر على تيك توك\n"
+        return (f"{RLM}🚫 {utag(uname)} مو ظاهر على تيك توك\n"
                 "الحالة: مبند (محظور) أو موقف تنشيطه أو محذوف — تيك توك يرجّع نفس الرد "
-                f"للحالات هذي ولا يفرّق بينها علناً. (كود {code})")
+                f"للحالات هذي ولا يفرّق بينها علناً. (كود {ltr(code)})")
     if st == "banned":
-        return f"🚫 @{uname} حسابه مبند (محظور) حسب رد تيك توك (كود {code})"
+        return f"{RLM}🚫 {utag(uname)} حسابه مبند (محظور) حسب رد تيك توك (كود {ltr(code)})"
     if st == "private":
-        return f"🔒 @{uname} حساب خاص"
+        return f"{RLM}🔒 {utag(uname)} حساب خاص"
     u, s = res["user"], res["stats"]
     pt = u.get("profileTab") or {}
     cu = u.get("commerceUserInfo") or {}
@@ -790,42 +790,22 @@ def tt_render(res, brand):
     return "\n".join(lines)
 
 
-def tt_list_tikwm(kind, user_id, limit):
-    """قوائم متابعين تيك توك عبر خدمة tikwm الخارجية (تجريبية، ممكن تتوقف)."""
-    ep = "followers" if kind == "followers" else "following"
-    out, cursor = [], 0
-    for attempt in range(5):
-        r = HTTP.get(f"https://www.tikwm.com/api/user/{ep}", timeout=25,
-                     params={"user_id": user_id, "count": 20, "time": cursor})
-        js = r.json()
-        if js.get("code") != 0:
-            if "limit" in str(js.get("msg", "")).lower() and attempt < 4:
-                time.sleep(1.5)
-                continue
-            raise RuntimeError(js.get("msg") or "tikwm error")
-        d = js.get("data") or {}
-        arr = d.get("followers") or d.get("followings") or d.get("following") or d.get("list") or []
-        for u in arr:
-            un = u.get("unique_id") or u.get("uniqueId")
-            if un:
-                out.append({"username": un, "name": u.get("nickname") or ""})
-        if len(out) >= limit or not d.get("hasMore"):
-            break
-        cursor = d.get("time") or d.get("cursor") or 0
-        time.sleep(1.2)
-    return out[:limit]
+LRM, FSI, PDI, RLM = "\u200e", "\u2068", "\u2069", "\u200f"
 
 
-LRM, FSI, PDI = "\u200e", "\u2068", "\u2069"
-
-
-def render_list(title, rows, who=None, links=False, total=None, note=""):
-    """قائمة حسابات بتنسيق ثابت الاتجاه: الرقم/اليوزر دائماً يسار→يمين (LRM)، والاسم معزول (FSI/PDI)
-    حتى ما يخرّب الترتيب لما يختلط عربي/انجليزي/ايموجي. الروابط تنحط فقط للقوائم القصيرة."""
-    head = f"{title}{LRM + ' @' + who + LRM if who else ''} ({len(rows)}{'/' + str(total) if total and total != len(rows) else ''})"
-    lines = [head + ":"]
+def render_list(title, rows, who=None, links=False, total=None, note="", intro=""):
+    """قائمة حسابات بتنسيق ثابت الاتجاه: كل صف «LRM رقم. @يوزر — اسم» (يسار→يمين دايماً)، والاسم معزول (FSI/PDI)
+    حتى ما يخرّب الترتيب لما يختلط عربي/انجليزي/روسي/ايموجي. العنوان جملة عربية عادية، واليوزر داخلها بـ LRM
+    (بدونه يتقلب لـ «user@»). {who} بالعنوان يتبدّل باليوزر. intro = سطور شرح فوق القائمة. الروابط للقوائم القصيرة بس."""
+    tag = utag(who) if who else ""
+    head = title.replace("{who}", tag) if "{who}" in title else f"{title} {tag}".rstrip()
+    shown = len(rows) if not total or total == len(rows) else f"{len(rows)} من {total}"
+    lines = [f"{head} — {shown}:" if "{who}" in title else f"{head} ({shown}):"]
+    if intro:
+        lines.append(intro)
+        lines.append("")
     for i, r in enumerate(rows, 1):
-        nm = f" — {FSI}{str(r['name'])[:22]}{PDI}" if r.get("name") else ""
+        nm = f" — {iso(str(r['name'])[:22])}" if r.get("name") else ""
         lock = " 🔒" if r.get("private") else ""
         lines.append(f"{LRM}{i}. @{r['username']}{nm}{lock}")
         if links:
@@ -961,11 +941,11 @@ def username_state(cl, username):
 
 def ig_status_message(username, state):
     if state == "taken":
-        return (f"🚫 @{username} مو ظاهر على انستا لكن اليوزر محجوز\n"
+        return (f"{RLM}🚫 {utag(username)} مو ظاهر على انستا لكن اليوزر محجوز\n"
                 "يعني الحساب موجود وغالباً مبند أو موقف تنشيطه — انستا ما يفرّق بين الحالتين علناً.")
     if state == "free":
-        return f"❌ @{username} غير موجود — اليوزر متاح (ما فيه حساب بهذا الاسم أو انحذف نهائياً)."
-    return (f"❌ @{username} ما ظهر على انستا — ممكن غير موجود أو مبند أو موقف تنشيطه "
+        return f"{RLM}❌ {utag(username)} غير موجود — اليوزر متاح (ما فيه حساب بهذا الاسم أو انحذف نهائياً)."
+    return (f"{RLM}❌ {utag(username)} ما ظهر على انستا — ممكن غير موجود أو مبند أو موقف تنشيطه "
             "(ما قدرت أتأكد أي حالة بالضبط).")
 
 
@@ -1676,37 +1656,89 @@ class Bot:
         self._fo_cache[uid] = (res, now + (600 if res else 60))
         return res
 
-    def fetch_follow(self, pk, kind, cap):
-        """متابعين/متابَعين أي حساب، صفحات (200) لحد cap، بكاش 10 دقايق. يرجع قائمة dict."""
+    def fetch_follow_ex(self, pk, kind, cap):
+        """متابعين/متابَعين أي حساب → (قائمة dict, كاملة؟). «كاملة» = انستا نفسه خلّص الصفحات (مو انقطعنا بسبب
+        cap أو وقت أو خطأ). هذا اللي كان ينقص: قراءة مقطوعة بصمت كانت تطلع ناس يتابعونك كأنهم «ما يتابعونك».
+        كاش 10 دقايق (القراءة المقطوعة بخطأ/وقت ما تنكاش)."""
         key = (str(pk), kind)
         hit = self._flcache.get(key)
-        if hit and time.time() - hit[0] < 600 and (hit[2] >= cap or len(hit[1]) < hit[2]):
-            return hit[1][:cap]
-        users, seen, max_id = [], set(), ""
-        for _ in range(cap // 150 + 2):
+        if hit and time.time() - hit[0] < 600:
+            users, hcap, done = hit[1], hit[2], hit[3]
+            if done or (hcap >= cap and len(users) >= hcap):
+                return users[:cap], bool(done and len(users) <= cap)
+        users, seen, max_id, done, empties, pages = [], set(), "", False, 0, 0
+        t0 = time.time()
+        budget = float(self.cfg.get("follow_scan_seconds") or 90)
+        while True:
             params = {"count": "200", "search_surface": "follow_list_page", "query": "",
                       "enable_groups": "true", "rank_token": self.rank_token}
             if kind == "following":
                 params["includes_hashtags"] = "false"
             if max_id:
                 params["max_id"] = max_id
-            js = self.api(f"friendships/{pk}/{kind}/", params) or {}
+            try:
+                js = self.api(f"friendships/{pk}/{kind}/", params) or {}
+            except Exception as e:
+                if not users:
+                    raise                                  # أول صفحة فشلت: الخطأ يوصل للمستخدم (خاص/جلسة/حد طلبات)
+                log.warning("قراءة %s انقطعت بعد %d: %s — أعيد مرة", kind, len(users), e)
+                time.sleep(1.5)
+                try:
+                    js = self.api(f"friendships/{pk}/{kind}/", params) or {}
+                except Exception as e2:
+                    log.warning("قراءة %s انقطعت نهائياً: %s", kind, e2)
+                    break
+            pages += 1
+            new = 0
             for u in js.get("users") or []:
                 upk = str(u.get("pk") or u.get("pk_id") or u.get("id") or "")
                 if upk and upk not in seen:
                     seen.add(upk)
+                    new += 1
                     users.append({"pk": upk, "username": u.get("username"), "full_name": u.get("full_name") or "",
                                   "profile_pic_url": u.get("profile_pic_url") or "", "is_private": u.get("is_private")})
-            max_id = js.get("next_max_id") or ""
-            if not max_id or len(users) >= cap:
+            nxt = str(js.get("next_max_id") or "")
+            if not nxt:
+                done = True
                 break
+            empties = 0 if new else empties + 1
+            if len(users) >= cap or nxt == max_id or empties >= 3 or pages >= 600 or time.time() - t0 > budget:
+                break
+            max_id = nxt
             time.sleep(random.uniform(0.25, 0.5))
-        self._flcache[key] = (time.time(), users, cap)
-        return users[:cap]
+        if done or len(users) >= cap:
+            self._flcache[key] = (time.time(), users, cap, done)
+        return users[:cap], bool(done and len(users) <= cap)
+
+    def fetch_follow(self, pk, kind, cap):
+        return self.fetch_follow_ex(pk, kind, cap)[0]
+
+    def follow_list_ex(self, kind):
+        """متابعين/متابَعين حساب المالك → (قائمة, كاملة؟)."""
+        return self.fetch_follow_ex(self.target_pk, kind, int(self.cfg.get("follow_scan_max") or 20000))
 
     def follow_list(self, kind):
         """متابعين/متابَعين حساب المالك كاملين قدر الإمكان."""
-        return self.fetch_follow(self.target_pk, kind, int(self.cfg.get("follow_scan_max") or 20000))
+        return self.follow_list_ex(kind)[0]
+
+    def follows_account(self, target_pk, uid, uname):
+        """هل الحساب uid يتابع الحساب target_pk؟ فحص مباشر بالمعرّف (بحث باليوزر بين متابعي الهدف).
+        True/False، أو None إذا ما قدرت أتأكد. كاش 10 دقايق."""
+        cache = self.__dict__.setdefault("_vcache", {})
+        key = (str(target_pk), str(uid))
+        hit = cache.get(key)
+        if hit and hit[1] > time.time():
+            return hit[0]
+        try:
+            js = self.api(f"friendships/{target_pk}/followers/",
+                          {"query": uname or "", "search_surface": "follow_list_page",
+                           "enable_groups": "true", "rank_token": self.rank_token})
+        except Exception as e:
+            log.debug("follows_account فشل @%s: %s", uname, e)
+            return None
+        res = any(str(x.get("pk") or x.get("pk_id") or x.get("id")) == str(uid) for x in (js or {}).get("users") or [])
+        cache[key] = (res, time.time() + 600)
+        return res
 
     def owner_info(self):
         """بيانات حساب المالك (متابعين/يتابع/منشورات) بكاش 10 دقايق."""
@@ -2279,20 +2311,13 @@ class Bot:
             self.pending.pop(c.uid, None)
             fn = {1: self.show_tt_profile, 2: self.show_ig_profile, 3: self.start_stories}[n]
             return fn(c, d["username"])
-        if kind == "after_tt":
-            if n not in (1, 2):
-                return bad()
-            pend["exp"] = time.time() + self.ttl
-            return self.tt_lists(c, d, "followers" if n == 1 else "following")
         if kind == "after_ig":
             if n not in (1, 2, 3, 4):
                 return bad()
             pend["exp"] = time.time() + self.ttl
-            if n == 3:
+            if n in (2, 3):                       # 3 = رقم القائمة القديمة (قبل ما انشالت قوائم المتابعين الفردية)
                 return self.start_stories(c, d["username"])
-            if n == 4:
-                return self.ig_unfollowers(c, d, count)
-            return self.ig_lists(c, d, "followers" if n == 1 else "following", count)
+            return self.ig_unfollowers(c, d, count)   # 1 والقديم 4؛ «1 200» القديمة ما زالت تشتغل
         return self.send_text(c.thread_id, M["no_pending"])
 
     # ── ستوريات
@@ -2377,33 +2402,6 @@ class Bot:
             if self.eco:
                 ok, cost, _ = self.eco.charge(c.uid, "tt_info", ref=self._ref("tt", c))
                 self.receipt(c, cost)
-            u = res["user"]
-            self.pending[c.uid] = {"kind": "after_tt",
-                                   "data": {"username": u.get("uniqueId") or username, "user_id": u.get("id"),
-                                            "restricted": u.get("followingVisibility") == 2},
-                                   "exp": time.time() + self.ttl}
-            self.send_text(c.thread_id, M["after_tt_menu"])
-
-    def tt_lists(self, c, d, kind):
-        if not self.cfg.get("tikwm_lists"):
-            return self.send_text(c.thread_id, M["lists_off"])
-        if kind == "following" and d.get("restricted"):
-            return self.send_text(c.thread_id, M["tt_following_restricted"])
-        if not self.can_pay(c, "list"):
-            return
-        self.send_text(c.thread_id, M["working"])
-        try:
-            rows = tt_list_tikwm(kind, d["user_id"], int(self.cfg["list_limit"]))
-        except Exception as e:
-            log.warning("قوائم تيك توك فشلت: %s", e)
-            return self.send_text(c.thread_id, M["tt_lists_fail"])
-        if not rows:
-            return self.send_text(c.thread_id, M["list_empty"])
-        title = "👥 المتابعين" if kind == "followers" else "➡️ يتابعهم"
-        self.send_text(c.thread_id, render_list(title, rows, who=d["username"]), limit=900)
-        if self.eco:
-            ok, cost, _ = self.eco.charge(c.uid, "list", ref=self._ref("ls", c))
-            self.receipt(c, cost)
 
     # ── معلومات انستا
     def show_ig_profile(self, c, username):
@@ -2429,14 +2427,11 @@ class Bot:
         self.pending[c.uid] = {"kind": "after_ig",
                                "data": {"username": user.get("username") or username,
                                         "pk": str(user.get("pk") or user.get("pk_id")),
-                                        "private": bool(user.get("is_private"))},
+                                        "private": bool(user.get("is_private")),
+                                        "followers": user.get("follower_count"),
+                                        "following": user.get("following_count")},
                                "exp": time.time() + self.ttl}
         self.send_text(c.thread_id, M["after_ig_menu"])
-
-    def ig_list(self, pk, kind, limit):
-        ep = "followers" if kind == "followers" else "following"
-        return [{"pk": u["pk"], "username": u["username"], "name": u["full_name"], "private": u.get("is_private")}
-                for u in self.fetch_follow(pk, ep, limit) if u.get("username")][:limit]
 
     def _list_count(self, count):
         """العدد المطلوب: اللي حدده المستخدم، وإلا الافتراضي (كبير). دايماً ضمن السقف."""
@@ -2444,34 +2439,9 @@ class Bot:
         top = int(self.cfg.get("list_max") or 600)
         return max(1, min(int(count) if count else default, top))
 
-    def _send_list(self, c, title, who, rows, total=None, note=""):
-        links = len(rows) <= int(self.cfg.get("list_links_max") or 10)
-        self.send_text(c.thread_id, render_list(title, rows, who=who, links=links, total=total, note=note), limit=900)
-
-    def ig_lists(self, c, d, kind, count=None):
-        if d.get("private"):
-            return self.send_text(c.thread_id, M["list_private"])
-        if not self.can_pay(c, "list"):
-            return
-        self.send_text(c.thread_id, M["working"])
-        want = self._list_count(count)
-        try:
-            rows = self.ig_list(d["pk"], kind, want)
-        except Exception as e:
-            log.warning("قوائم انستا فشلت: %s", e)
-            msg = M["list_private"] if (d.get("private") or is_private_err(e)) else explain_error(e)
-            return self.send_text(c.thread_id, msg)
-        if not rows:
-            return self.send_text(c.thread_id, M["list_private"] if d.get("private") else M["list_empty"])
-        title = "👥 المتابعين" if kind == "followers" else "➡️ يتابعهم"
-        more = "" if len(rows) < want else f"\nللمزيد حدّد عدد أكبر: {1 if kind == 'followers' else 2} {min(want * 2, int(self.cfg.get('list_max') or 600))}"
-        self._send_list(c, title, d["username"], rows, note=more)
-        if self.eco:
-            ok, cost, _ = self.eco.charge(c.uid, "list", ref=self._ref("ls", c))
-            self.receipt(c, cost)
-
     def ig_unfollowers(self, c, d, count=None):
-        """اللي الحساب يتابعهم وهم ما يتابعونه."""
+        """حسابات يتابعها الحساب وهي ما تتابعه. لو انستا ما رجّع قائمة المتابعين كاملة، كل اسم ينفحص لحاله
+        (follows_account) وما ينعرض إلا المؤكّد — حتى ما يطلع أحد يتابعه فعلاً."""
         if d.get("private"):
             return self.send_text(c.thread_id, M["list_private"])
         if not self.can_pay(c, "list"):
@@ -2479,23 +2449,37 @@ class Bot:
         self.send_text(c.thread_id, M["working"])
         scan = int(self.cfg.get("list_scan_max") or 3000)
         try:
-            fing = self.fetch_follow(d["pk"], "following", scan)
-            fers = self.fetch_follow(d["pk"], "followers", scan)
+            fing, fing_done = self.fetch_follow_ex(d["pk"], "following", scan)
+            fers, fers_done = self.fetch_follow_ex(d["pk"], "followers", scan)
+            res = follow_gap(fing, fers, fing_done, fers_done, d.get("following"), d.get("followers"),
+                             verify=lambda u: self.follows_account(d["pk"], u["pk"], u["username"]),
+                             verify_max=int(self.cfg.get("verify_max") or 120),
+                             verify_seconds=float(self.cfg.get("verify_seconds") or 45),
+                             on_verify=lambda n: self.send_text(c.thread_id, M["gap_verifying"].format(n=n)))
         except Exception as e:
             log.warning("قوائم انستا فشلت: %s", e)
             return self.send_text(c.thread_id, M["list_private"] if is_private_err(e) else explain_error(e))
-        back = {u["pk"] for u in fers}
+        if not fing:
+            return self.send_text(c.thread_id, M["list_private"] if d.get("private") else M["list_empty"])
         rows_all = [{"pk": u["pk"], "username": u["username"], "name": u["full_name"], "private": u.get("is_private")}
-                    for u in fing if u["pk"] not in back and u.get("username")]
+                    for u in res["rows"]]
+        notes = "\n".join(gap_notes(res))
         if not rows_all:
-            return self.send_text(c.thread_id, "✅ كل اللي يتابعهم يتابعونه." if fing else M["list_empty"])
-        want = self._list_count(count)
-        rows = rows_all[:want]
-        partial = len(fing) >= scan or len(fers) >= scan
-        note = ("\n⚠️ الحساب كبير: النتيجة تقريبية (قرأت أول %d)." % scan) if partial else ""
-        if len(rows) < len(rows_all):
-            note += f"\nللمزيد حدّد عدد أكبر: 4 {min(want * 2, int(self.cfg.get('list_max') or 600))}"
-        self._send_list(c, "🚫 يتابعهم وما يتابعونه", d["username"], rows, total=len(rows_all), note=note)
+            if res["mode"] in ("partial", "unchecked"):
+                self.send_text(c.thread_id, "ℹ️ ما طلع عندي حساب مؤكد.\n" + notes)
+            else:
+                self.send_text(c.thread_id, M["gap_all_back"].format(who=d["username"]) + (
+                    "\n" + notes if res["mode"] == "verified" else ""))
+        else:
+            want = self._list_count(count)
+            rows = rows_all[:want]
+            more = ""
+            if len(rows) < len(rows_all):
+                more = f"\nللمزيد: اكتب {ltr('1 ' + str(min(want * 2, int(self.cfg.get('list_max') or 600))))}"
+            links = len(rows) <= int(self.cfg.get("list_links_max") or 10)
+            self.send_text(c.thread_id, render_list("🚫 حسابات {who} يتابعها وهي ما تتابعه", rows, who=d["username"],
+                                                    links=links, total=len(rows_all), note=more, intro=notes),
+                           limit=900)
         if self.eco:
             ok, cost, _ = self.eco.charge(c.uid, "list", ref=self._ref("ls", c))
             self.receipt(c, cost)
@@ -2579,6 +2563,46 @@ def parse_delay(v, default=(0.1, 0.4)):
     return [lo, hi] if hi > 0 else None
 
 
+def _login_state_path():
+    return SETTINGS_PATH.parent / "login_fail.json"
+
+
+def _login_cooldown(role):
+    """بعد فشل دخول (خصوصاً 429) نمنع حلقة إعادة التشغيل من ضرب انستا كل ثواني: ننتظر المتبقي من فترة الراحة."""
+    try:
+        st = json.loads(_login_state_path().read_text(encoding="utf-8"))
+        left = float(st.get("until", 0)) - time.time()
+    except Exception:
+        return
+    if left > 0 and role == "main":
+        log.warning("⏳ آخر دخول فشل (%s) — أنتظر %d ثانية قبل المحاولة حتى ما يطول الحظر", st.get("why", "?"), left)
+        time.sleep(min(left, 3600))
+
+
+def _login_failed(role, err):
+    if role != "main":
+        return
+    try:
+        p = _login_state_path()
+        try:
+            n = int(json.loads(p.read_text(encoding="utf-8")).get("n", 0)) + 1
+        except Exception:
+            n = 1
+        is429 = "429" in err or "too many" in err.lower() or "wrong" in err.lower()
+        wait = min((900 if is429 else 120) * (2 ** min(n - 1, 2)), 3600)
+        p.write_text(json.dumps({"n": n, "until": time.time() + wait, "why": "429" if is429 else "login"}), encoding="utf-8")
+        log.error("🛑 فشل الدخول (مرة %d). راحة %d ثانية قبل المحاولة الجاية — إذا استمر 429 غيّر السيشن ايدي (سيشن جديد من متصفح/شبكة ثانية).", n, wait)
+    except Exception:
+        pass
+
+
+def _login_ok(role):
+    try:
+        _login_state_path().unlink()
+    except OSError:
+        pass
+
+
 def make_client(cfg, role="main"):
     ensure_moviepy_shim()
     try:
@@ -2600,20 +2624,25 @@ def make_client(cfg, role="main"):
             cl.set_settings(cl.load_settings(SETTINGS_PATH))
         except Exception as e:
             log.warning("تعذر تحميل الإعدادات المحفوظة: %s", e)
-    ok = False
+    ok, last_err = False, ""
+    _login_cooldown(role)
     if cfg.get("sessionid"):
         try:
             ok = bool(cl.login_by_sessionid(cfg["sessionid"]))
         except Exception as e:
+            last_err = str(e)
             log.error("الدخول بالسيشن فشل: %s", e)
     if not ok and cfg.get("username") and cfg.get("password"):
         try:
             ok = bool(cl.login(cfg["username"], cfg["password"]))
         except Exception as e:
+            last_err = str(e)
             log.error("الدخول بالباسورد فشل: %s", e)
     if not ok:
         print("❌ ما قدرت أدخل. جرب سيشن ايدي جديد، أو حط username و password بـ config.json (دخول مرة وحدة).")
+        _login_failed(role, last_err)
         sys.exit(1)
+    _login_ok(role)
     try:
         cl.dump_settings(SETTINGS_PATH)
     except Exception:

@@ -287,3 +287,104 @@ def load_character(path=None):
         except (OSError, TypeError):
             pass
     return DEFAULT_CHARACTER
+
+
+# ───────────────────────── مقارنة المتابعة (يتابعهم وما يتابعونه) ─────────────────────────
+LRM, FSI, PDI = "‎", "⁨", "⁩"
+
+
+def utag(username):
+    """@يوزر معزول الاتجاه: بدون LRM الجملة العربية تقلب «@user» لـ «user@»."""
+    return f"{LRM}@{username}{LRM}"
+
+
+def ltr(text):
+    """أي رمز لاتيني (رابط، يوزر، رقم مع رموز) وسط جملة عربية."""
+    return f"{LRM}{text}{LRM}"
+
+
+def iso(text):
+    """نص بلغة مجهولة (اسم عرض) معزول عن اللي حواليه: عربي/إنجليزي/روسي/إيموجي كلها تنعرض صح."""
+    return f"{FSI}{text}{PDI}"
+
+
+def _pk(u):
+    return str(u.get("pk") or u.get("pk_id") or u.get("id") or "")
+
+
+def count_tolerance(expected):
+    """فرق مقبول بين العدد المعلن بالبروفايل وعدد اللي قريناهم (حسابات ملغاة/متأخرة التحديث)."""
+    return int(expected or 0) // 100
+
+
+def follow_gap(base, other, base_done=True, other_done=True, base_expected=None, other_expected=None,
+               verify=None, verify_max=120, verify_seconds=45, on_verify=None, clock=time.time):
+    """«base» = حسابات نطلع منها المرشحين (اللي يتابعهم)، «other» = القائمة اللي نقارن بيها (متابعينه).
+    المرشح = بـ base وما بـ other (بالمعرّف أو اليوزر). إذا other مو موثوقة (انستا ما كمّلها أو أقل من العدد المعلن)
+    كل مرشح ينفحص لحاله عبر verify(user) -> True (يتابعه فعلاً) / False (فعلاً ما يتابعه) / None (ما قدرت أتأكد).
+    ما نعرض غير المؤكدين: ظهور شخص يتابعه خطأ أسوأ من نقص اسم.
+    mode: complete = مقارنة كاملة | verified = كلهم انفحصوا | partial = بعضهم ما انفحص | unchecked = بدون فاحص"""
+    have = {_pk(u) for u in other} | {str(u.get("username") or "").lower() for u in other if u.get("username")}
+    cands = [u for u in base if u.get("username") and _pk(u) not in have
+             and str(u.get("username")).lower() not in have]
+    other_ok = bool(other_done) and (other_expected is None
+                                     or len(other) >= int(other_expected) - count_tolerance(other_expected))
+    base_ok = bool(base_done) and (base_expected is None
+                                   or len(base) >= int(base_expected) - count_tolerance(base_expected))
+    res = {"rows": cands, "cands": len(cands), "dropped": 0, "unverified": 0, "verified": 0, "mode": "complete",
+           "base_ok": base_ok, "base_read": len(base), "base_expected": base_expected,
+           "other_read": len(other), "other_expected": other_expected}
+    if other_ok or not cands:
+        return res
+    if verify is None:
+        res["mode"] = "unchecked"
+        return res
+    if on_verify:
+        try:
+            on_verify(min(len(cands), verify_max))
+        except Exception:
+            pass
+    rows, fails, t0 = [], 0, clock()
+    for i, u in enumerate(cands):
+        if i >= verify_max or clock() - t0 > verify_seconds or fails >= 3:
+            res["unverified"] += len(cands) - i
+            break
+        try:
+            r = verify(u)
+        except Exception as e:
+            log.debug("follow_gap verify فشل: %s", e)
+            r = None
+        if r is None:
+            res["unverified"] += 1
+            fails += 1
+            continue
+        fails = 0
+        res["verified"] += 1
+        if r:
+            res["dropped"] += 1
+        else:
+            rows.append(u)
+    res["rows"] = rows
+    res["mode"] = "partial" if res["unverified"] else "verified"
+    return res
+
+
+def gap_notes(res, base_word="يتابعهم", other_word="متابعينه"):
+    """سطور شرح موثوقية النتيجة (تنحط فوق القائمة حتى تنقرا أول)."""
+    notes = []
+    mode = res["mode"]
+    if mode == "complete":
+        notes.append(f"✅ قارنت القائمتين كاملتين ({res['base_read']} {base_word} · {res['other_read']} {other_word}) فالنتيجة دقيقة.")
+    elif mode == "verified":
+        notes.append(f"✅ انستا ما رجّع قائمة المتابعين كاملة، فتأكدت من كل حساب لحاله ({res['verified']} فحص مباشر).")
+    elif mode == "partial":
+        notes.append(f"⚠️ ما كدرت أتأكد من {res['unverified']} حساب (حد طلبات أو وقت) فما عرضتهم. جرّب بعد شوي.")
+    else:
+        notes.append("⚠️ قائمة المتابعين ممكن تكون ناقصة، فالنتيجة تقريبية.")
+    if res["dropped"]:
+        notes.append(f"🧹 استبعدت {res['dropped']} طلعوا يتابعونه فعلاً (القائمة كانت ناقصة).")
+    if not res["base_ok"]:
+        exp = res.get("base_expected")
+        notes.append(f"ℹ️ قريت {res['base_read']}" + (f" من {exp}" if exp else "") +
+                     f" من اللي {base_word}، فممكن في أسماء زيادة ما وصلتها.")
+    return notes

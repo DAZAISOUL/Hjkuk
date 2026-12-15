@@ -34,14 +34,19 @@ class FakeBot(dm_core.Bot):
         self.data = {"followers": followers, "following": following}
         self.calls, self.sent = 0, []
 
+    PAGE = 200
+
     def api(self, path, params=None):
         self.calls += 1
         kind = path.rstrip("/").split("/")[-1]
         rows, mx = self.data[kind], int((params or {}).get("max_id") or 0)
-        page = rows[mx: mx + 200]
+        q = ((params or {}).get("query") or "").lower()
+        if q:
+            return {"users": [dict(u) for u in rows if q in u["username"].lower()], "next_max_id": ""}
+        page = rows[mx: mx + self.PAGE]
         return {"users": [{"pk": u["pk"], "username": u["username"], "full_name": u["full_name"],
                            "is_private": u["is_private"]} for u in page],
-                "next_max_id": str(mx + 200) if mx + 200 < len(rows) else ""}
+                "next_max_id": str(mx + self.PAGE) if mx + self.PAGE < len(rows) else ""}
 
     def can_pay(self, c, k):
         return True
@@ -59,15 +64,45 @@ class ListTests(unittest.TestCase):
         dm_core.time.sleep = lambda s: None
 
     def test_paginates_and_honours_count(self):
-        b = FakeBot(users(450, "f"), users(10, "g"))
-        b.ig_lists(C, D, "followers")
+        b = FakeBot([], users(450, "f"))
+        b.ig_unfollowers(C, D)
         txt = b.sent[-1][0]
-        ok("(150)" in txt and "@f149" in txt and "@f150" not in txt and "1 300" in txt, txt[:120] + txt[-80:])
+        ok("— 150 من 450" in txt and "@f149" in txt and "@f150" not in txt and "1 300" in txt, txt[:160] + txt[-80:])
         ok(b.sent[-1][1] == 900, "قوائم كبيرة بدون تقطيع كل 450")
-        b.ig_lists(C, D, "followers", 400)
-        ok("(400)" in b.sent[-1][0] and b.calls >= 3, b.calls)
-        b.ig_lists(C, D, "followers", 99999)
-        ok("(450)" in b.sent[-1][0] or "(450/" in b.sent[-1][0] or f"({b.cfg['list_max']})" in b.sent[-1][0], "سقف list_max")
+        b.ig_unfollowers(C, D, 400)
+        ok("400 من 450" in b.sent[-1][0], b.sent[-1][0][:100])
+
+    def test_short_pages_not_truncated(self):
+        """السبب الأصلي: صفحات انستا أقل من 150 كانت تقطع القائمة بصمت."""
+        fing = users(300, "u")
+        fers = fing[:]                                   # الكل يتابعه
+        class Small(FakeBot):
+            PAGE = 40
+        b = Small(fers, fing)
+        got, done = b.fetch_follow_ex("55", "followers", 3000)
+        ok(len(got) == 300 and done, (len(got), done))
+        b.ig_unfollowers(C, D)
+        ok("✅ كل اللي يتابعهم" in b.sent[-1][0] and "قارنت القائمتين" in b.sent[-1][0], b.sent[-1][0])
+
+    def test_truncated_followers_verified_individually(self):
+        fing = users(30, "u")
+        fers = fing[:20]                                 # 20 يتابعونه فعلاً، 10 لا
+        class Cut(FakeBot):
+            def api(self, path, params=None):
+                if path.endswith("followers/") and not (params or {}).get("query") and not (params or {}).get("max_id"):
+                    r = super().api(path, params)
+                    r["users"] = r["users"][:5]          # أول صفحة بس + مؤشر صفحة ثانية مقطوع
+                    r["next_max_id"] = "x"
+                    return r
+                if (params or {}).get("max_id") == "x":
+                    raise RuntimeError("boom")
+                return super().api(path, params)
+        b = Cut(fers, fing)
+        b.ig_unfollowers(C, D)
+        txt = b.sent[-1][0]
+        ok("فحص مباشر" in txt and "@u25" in txt and "@u10" not in txt and "(30" not in txt, txt)
+        ok(any("أتأكد من" in m[0] for m in b.sent), "رسالة انتظار الفحص")
+        ok("10" in txt.split("\n")[0] or "— 10:" in txt, txt.split("\n")[0])
 
     def test_unfollowers_and_links(self):
         fing = users(30, "u")
@@ -75,14 +110,14 @@ class ListTests(unittest.TestCase):
         b = FakeBot(fers, fing)
         b.ig_unfollowers(C, D)
         txt = b.sent[-1][0]
-        ok("يتابعهم وما يتابعونه" in txt and "(20)" in txt and "@u1" in txt and "@u0" not in txt, txt[:100])
+        ok("يتابعها وهي ما تتابعه" in txt and "— 20:" in txt and "@u1" in txt and "@u0" not in txt, txt[:100])
         ok("instagram.com" not in txt, "20 اسم: بدون روابط")
         b2 = FakeBot([], users(5, "z"))
         b2.ig_unfollowers(C, D)
         ok("instagram.com/z0" in b2.sent[-1][0] and "instagram.com/z4" in b2.sent[-1][0], "قائمة قصيرة: روابط")
         b3 = FakeBot(users(3, "q"), users(3, "q"))
         b3.ig_unfollowers(C, D)
-        ok("كل اللي يتابعهم يتابعونه" in b3.sent[-1][0])
+        ok("✅ كل اللي يتابعهم" in b3.sent[-1][0] and "يتابعونه" in b3.sent[-1][0])
 
     def test_count_syntax_parsed(self):
         ok(dm_core.parse_text_command("1 200") == {"type": "choice", "n": 1, "count": 200})
@@ -93,6 +128,7 @@ class ListTests(unittest.TestCase):
         out = dm_core.render_list("👥 المتابعين", [{"username": "ab_c", "name": "محمد Ali 😀", "private": True}], who="x.y",
                                   links=True)
         lines = out.split("\n")
+        ok(dict.__getitem__(dm_core.M, "after_ig_menu")[0].count("\u200e1 200\u200e") == 1, "مثال العدد معزول LTR")
         ok(lines[1].startswith(dm_core.LRM + "1. @ab_c") and dm_core.FSI in lines[1] and dm_core.PDI in lines[1], lines)
         ok(lines[0].count(dm_core.LRM) == 2 and "@x.y" in lines[0], "اليوزر معزول LTR بالعنوان")
         ok(lines[2].endswith("instagram.com/ab_c"), lines)
@@ -177,7 +213,7 @@ class GroupFollowTests(tf.Base):
         self.svc._slow().wait_idle() if hasattr(self.svc._slow(), "wait_idle") else None
         tx = "\n".join(self.cl.texts("G1"))
         ok(len(self.images) == 1, "صورة")
-        ok("يتابعهم @boss وما يتابعونه: 2" in tx and "instagram.com/user5" in tx and "instagram.com/user1" not in tx, tx)
+        ok("وهي ما تتابعه: 2" in tx.replace(dm_core.LRM, "") and "@boss" in tx and "instagram.com/user5" in tx and "instagram.com/user1" not in tx, tx)
         ok(dm_core.LRM in tx, "روابط LTR")
 
 
