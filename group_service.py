@@ -196,16 +196,88 @@ class ActionResult:
     unsupported: bool = False
 
 
-def remove_member(client, thread_id, user_id):
-    fn = getattr(client, "direct_thread_remove_user", None)
+def _ok_response(res):
+    """رد انستا الخام: ما نعتبره نجاح إذا status مو ok. False/None من instagrapi 3.x = رفض."""
+    if res is False:
+        return False
+    if isinstance(res, dict) and res.get("status") not in (None, "ok"):
+        return False
+    return True
+
+
+def _try_instagrapi(client, tid, uid):
+    """أسماء/صيغ الدالة تختلف بين إصدارات instagrapi: مفرد ثم جمع."""
+    tried = False
+    for name in ("direct_thread_remove_user", "direct_thread_remove_users"):
+        fn = getattr(client, name, None)
+        if not callable(fn):
+            continue
+        tried = True
+        t_int = int(tid) if str(tid).isdigit() else str(tid)
+        for args in ((str(tid), int(uid)), (t_int, [int(uid)]), (str(tid), [int(uid)])):
+            try:
+                if not _ok_response(fn(*args)):
+                    raise RuntimeError("رفض انستا")
+                return True
+            except TypeError:
+                continue                      # صيغة معاملات ثانية
+        raise RuntimeError(f"{name} فشلت")
+    if not tried:
+        raise NotImplementedError("no instagrapi remove method")
+
+
+def _try_raw(client, tid, uid):
+    """طلب خام لنفس endpoints اللي يستعملها تطبيق انستا (يشتغل لو مكتبة الإصدار ما فيها دالة طرد)."""
+    pr = getattr(client, "private_request", None)
+    if not callable(pr):
+        raise NotImplementedError("no private_request")
+    last = None
+    for ep in (f"direct_v2/threads/{tid}/remove_users/", f"direct_v2/threads/{tid}/remove_user/"):
+        try:
+            res = pr(ep, data={"user_ids": json.dumps([int(uid)]), "_uuid": getattr(client, "uuid", "")})
+            if _ok_response(res):
+                return True
+            last = RuntimeError("رفض انستا")
+        except Exception as exc:
+            last = exc
+    raise last or RuntimeError("raw فشل")
+
+
+def _try_aiograpi(client, tid, uid):
+    """مكتبة aiograpi (اختيارية: pip install aiograpi). تنسخ جلسة العميل الحالي."""
+    import asyncio
+    import aiograpi
+    acl = aiograpi.Client()
+    acl.set_settings(client.get_settings())
+    fn = getattr(acl, "direct_thread_remove_users", None) or getattr(acl, "direct_thread_remove_user", None)
     if not callable(fn):
-        return ActionResult(False, "إصدار instagrapi الحالي لا يوفّر direct_thread_remove_user؛ لم يُنفّذ الطرد.",
+        raise NotImplementedError("aiograpi بدون دالة طرد")
+    args = (int(tid), [int(uid)]) if fn.__name__.endswith("users") else (str(tid), int(uid))
+    return bool(_ok_response(asyncio.run(fn(*args))))
+
+
+KICK_BACKENDS = (("instagrapi", _try_instagrapi), ("raw", _try_raw), ("aiograpi", _try_aiograpi))
+
+
+def remove_member(client, thread_id, user_id, backends=None):
+    """طرد عضو بسلسلة احتياط: أول طريقة تنجح تكفي، والفاشلة تنتقل للتالية. unsupported فقط إذا ولا وحدة متوفرة."""
+    errors, supported = [], 0
+    for name, fn in backends or KICK_BACKENDS:
+        try:
+            if fn(client, thread_id, user_id):
+                return ActionResult(True, "تم تنفيذ طلب إزالة العضو." + ("" if not errors else f" (عبر {name})"))
+            errors.append(f"{name}: رفض")
+            supported += 1
+        except (NotImplementedError, ImportError):
+            continue
+        except Exception as exc:
+            supported += 1
+            errors.append(f"{name}: {exc.__class__.__name__}")
+            log.warning("طرد %s عبر %s فشل: %s", user_id, name, exc)
+    if not supported:
+        return ActionResult(False, "ما لقيت أي طريقة طرد متوفرة (direct_thread_remove_user غير موجودة بإصدار instagrapi الحالي)؛ لم يُنفّذ الطرد.",
                             unsupported=True)
-    try:
-        fn(str(thread_id), int(user_id))
-        return ActionResult(True, "تم تنفيذ طلب إزالة العضو.")
-    except Exception as exc:
-        return ActionResult(False, f"فشل طلب إزالة العضو: {exc.__class__.__name__}")
+    return ActionResult(False, "فشل طلب إزالة العضو: " + " | ".join(errors))
 
 
 def add_member(client, thread_id, user_id):

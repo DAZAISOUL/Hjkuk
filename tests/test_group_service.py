@@ -7,7 +7,8 @@ import unittest
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from group_service import GroupService, parse_duration, parse_vote  # noqa: E402
+import group_service as gsmod  # noqa: E402
+from group_service import GroupService, parse_duration, parse_vote, remove_member, ActionResult  # noqa: E402
 from botmemory import Memory  # noqa: E402
 
 CHECKS = [0]
@@ -445,8 +446,51 @@ class AdminTests(Base):
         st = self.db.execute("SELECT status, attempts FROM g_tasks").fetchone()
         ok(st == ("failed", 1), st)
 
+    def test_kick_fallback_chain(self):
+        calls = []
+
+        def bad(c, t, u):
+            calls.append("bad")
+            raise RuntimeError("x")
+
+        def missing(c, t, u):
+            raise NotImplementedError
+
+        def rejected(c, t, u):
+            calls.append("rej")
+            return False
+
+        def good(c, t, u):
+            calls.append("good")
+            return True
+        r = remove_member(None, "1", 5, backends=(("a", missing), ("b", bad), ("c", rejected), ("d", good), ("e", bad)))
+        ok(r.ok and "عبر d" in r.message and calls == ["bad", "rej", "good"], (r, calls))
+        r = remove_member(None, "1", 5, backends=(("a", missing),))
+        ok(not r.ok and r.unsupported, r)
+        r = remove_member(None, "1", 5, backends=(("b", bad), ("c", rejected)))
+        ok(not r.ok and not r.unsupported and "b: RuntimeError" in r.message and "c: رفض" in r.message, r)
+        # الطلب الخام: endpoint الأول يفشل والثاني ينجح
+        class Raw:
+            uuid = "u"
+            def private_request(self, ep, data=None):
+                if ep.endswith("remove_users/"):
+                    raise RuntimeError("404")
+                return {"status": "ok"}
+        r = remove_member(Raw(), "123", 9)
+        ok(r.ok, r)
+        # instagrapi: صيغة الجمع بمعاملات مختلفة
+        got = []
+        class Plural:
+            def direct_thread_remove_users(self, tid, uids):
+                got.append((tid, uids))
+                return True
+        ok(remove_member(Plural(), "123", 9).ok and got == [(123, [9])], got)
+
     def test_remove_unsupported_message_and_blacklist_cmds(self):
         self.make()
+        saved = gsmod.KICK_BACKENDS
+        gsmod.KICK_BACKENDS = saved[:1]
+        self.addCleanup(setattr, gsmod, "KICK_BACKENDS", saved)
         self.svc.process_threads([self.thread([self.target("c1", "900", text=".بلاك لست")])])
         ok(self.svc.is_blacklisted("G1", "300"))
         ok(any("direct_thread_remove_user" in t for t in self.cl.texts("G1")))
