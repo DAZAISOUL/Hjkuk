@@ -214,7 +214,9 @@ def _try_instagrapi(client, tid, uid):
             continue
         tried = True
         t_int = int(tid) if str(tid).isdigit() else str(tid)
-        for args in ((str(tid), int(uid)), (t_int, [int(uid)]), (str(tid), [int(uid)])):
+        shapes = [(t_int, [int(uid)]), (str(tid), [int(uid)]), (str(tid), int(uid))] if name.endswith("users") \
+            else [(str(tid), int(uid)), (t_int, [int(uid)]), (str(tid), [int(uid)])]
+        for args in shapes:
             try:
                 if not _ok_response(fn(*args)):
                     raise RuntimeError("رفض انستا")
